@@ -40,6 +40,7 @@ check_bin() {
 
 check_bin "claude" "Claude CLI ($0 Pro routing)" "npm i -g @anthropic-ai/claude-code && claude login"
 check_bin "codex" "Codex CLI ($0 ChatGPT Plus routing)" "npm i -g @openai/codex && codex login"
+check_bin "agy" "Antigravity CLI ($0 Google Antigravity routing)" "curl -fsSL https://antigravity.google/cli/install.sh | bash"
 check_bin "ffmpeg" "FFmpeg (video editing & frame extraction)" "brew install ffmpeg"
 check_bin "yt-dlp" "yt-dlp (reference video & research)" "brew install yt-dlp"
 check_bin "whisper-cli" "whisper-cpp (local transcription)" "brew install whisper-cpp"

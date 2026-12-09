@@ -35,6 +35,7 @@ const DEFAULT_SETTINGS: SettingsConfig = {
   },
   apiKeys: {
     openrouter: "",
+    grok: "",
     anthropic: "",
     openai: "",
     gemini: "",

@@ -29,19 +29,22 @@ async function checkBinary(bin: string): Promise<boolean> {
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const [claude, codex, ffmpeg, ytDlp, whisper, python3] = await Promise.all([
-    checkBinary("claude"),
-    checkBinary("codex"),
-    checkBinary("ffmpeg"),
-    checkBinary("yt-dlp"),
-    checkBinary("whisper-cli").then((ok) =>
-      ok ? true : checkBinary("whisper")
-    ),
-    checkBinary("python3"),
-  ]);
+  const [claude, codex, antigravity, ffmpeg, ytDlp, whisper, python3] =
+    await Promise.all([
+      checkBinary("claude"),
+      checkBinary("codex"),
+      checkBinary("agy"),
+      checkBinary("ffmpeg"),
+      checkBinary("yt-dlp"),
+      checkBinary("whisper-cli").then((ok) =>
+        ok ? true : checkBinary("whisper")
+      ),
+      checkBinary("python3"),
+    ]);
   return NextResponse.json({
     claude,
     codex,
+    antigravity,
     ffmpeg,
     ytDlp,
     whisper,

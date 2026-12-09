@@ -101,7 +101,14 @@ const MODEL_PRICING: Record<string, { inPerM: number; outPerM: number }> = {
   "openai/gpt-4o-mini": { inPerM: 0.15, outPerM: 0.6 },
   "gemini-2.5-flash": { inPerM: 0.15, outPerM: 0.6 },
   "google/gemini-2.5-flash": { inPerM: 0.15, outPerM: 0.6 },
+  "google/gemini-2.5-pro": { inPerM: 1.25, outPerM: 10.0 },
   "gemini-2.5-pro": { inPerM: 1.25, outPerM: 10.0 },
+  "grok-3": { inPerM: 3.0, outPerM: 15.0 },
+  "grok-3-mini": { inPerM: 0.3, outPerM: 0.5 },
+  "grok-3-fast": { inPerM: 5.0, outPerM: 25.0 },
+  "x-ai/grok-3": { inPerM: 3.0, outPerM: 15.0 },
+  "x-ai/grok-3-mini": { inPerM: 0.3, outPerM: 0.5 },
+  "deepseek/deepseek-chat-v3-0324": { inPerM: 0.27, outPerM: 1.1 },
 };
 
 function estimateCost(
@@ -111,7 +118,15 @@ function estimateCost(
   tokensOut: number,
   cachedTokens: number
 ): number {
-  if (provider === "demo" || provider === "ollama") return 0;
+  if (
+    provider === "demo" ||
+    provider === "ollama" ||
+    provider === "claude-cli" ||
+    provider === "codex-cli" ||
+    provider === "antigravity-cli"
+  ) {
+    return 0;
+  }
   const pricing = MODEL_PRICING[model] ?? { inPerM: 1.0, outPerM: 3.0 };
   const uncachedIn = Math.max(0, tokensIn - cachedTokens);
   const inputCost = (uncachedIn / 1_000_000) * pricing.inPerM;
@@ -127,6 +142,8 @@ function resolveApiKey(
   switch (provider) {
     case "openrouter":
       return settings.apiKeys.openrouter || process.env.OPENROUTER_API_KEY || "";
+    case "grok":
+      return settings.apiKeys.grok || process.env.XAI_API_KEY || "";
     case "anthropic":
       return settings.apiKeys.anthropic || process.env.ANTHROPIC_API_KEY || "";
     case "openai":
@@ -151,7 +168,8 @@ export async function callLlm(opts: LlmCallOptions): Promise<LlmCallResult> {
     provider === "demo" ||
     provider === "ollama" ||
     provider === "claude-cli" ||
-    provider === "codex-cli";
+    provider === "codex-cli" ||
+    provider === "antigravity-cli";
 
   if (!isFreeOrSubscription) {
     const todaySpend = getTodaySpendUsd(db.costLogs);
@@ -175,6 +193,13 @@ export async function callLlm(opts: LlmCallOptions): Promise<LlmCallResult> {
     );
   } else if (provider === "codex-cli") {
     result = await callCodexCli(
+      model,
+      opts.systemPrompt,
+      opts.userPrompt,
+      opts.imagePaths
+    );
+  } else if (provider === "antigravity-cli") {
+    result = await callAntigravityCli(
       model,
       opts.systemPrompt,
       opts.userPrompt,
@@ -217,6 +242,8 @@ export async function callLlm(opts: LlmCallOptions): Promise<LlmCallResult> {
       const baseUrl =
         provider === "openrouter"
           ? "https://openrouter.ai/api/v1/chat/completions"
+          : provider === "grok"
+          ? "https://api.x.ai/v1/chat/completions"
           : "https://api.openai.com/v1/chat/completions";
       result = await callOpenAiCompatible(
         provider,
@@ -304,7 +331,7 @@ async function callAnthropic(
 }
 
 async function callOpenAiCompatible(
-  provider: "openai" | "openrouter",
+  provider: "openai" | "openrouter" | "grok",
   url: string,
   apiKey: string,
   model: string,
@@ -559,6 +586,52 @@ async function callCodexCli(
     }
     throw new Error(
       `Codex CLI error: ${e.stderr?.trim() || e.message || "Make sure you ran 'codex' in Terminal to log in with ChatGPT Plus."}`
+    );
+  }
+}
+
+async function callAntigravityCli(
+  model: string,
+  systemPrompt: string,
+  userPrompt: string,
+  imagePaths?: string[]
+): Promise<LlmCallResult> {
+  const validImages = (imagePaths || []).filter((p) => fs.existsSync(p));
+  const imageNote =
+    validImages.length > 0
+      ? `\n\n[Visual Storyboards ready on disk - inspect these images before answering:\n${validImages
+          .map((p) => `- ${p}`)
+          .join("\n")}]`
+      : "";
+  const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}${imageNote}`;
+  const args = ["-p", combined];
+
+  const validModel =
+    Boolean(model) && model !== "default" && !model.includes("demo");
+  if (validModel) {
+    args.push("--model", model);
+  }
+
+  try {
+    const { stdout } = await runCliProcess("agy", args, 240_000);
+    return {
+      text: stdout.trim(),
+      provider: "antigravity-cli",
+      model: validModel ? model : "antigravity",
+      tokensIn: 0,
+      tokensOut: 0,
+      cachedTokens: 0,
+      costUsd: 0,
+    };
+  } catch (err) {
+    const e = err as { code?: string; stderr?: string; message?: string };
+    if (e.code === "ENOENT") {
+      throw new Error(
+        "Google Antigravity CLI ('agy') is not installed yet. Run: curl -fsSL https://antigravity.google/cli/install.sh | bash && agy"
+      );
+    }
+    throw new Error(
+      `Antigravity CLI error: ${e.stderr?.trim() || e.message || "Make sure you ran 'agy' in Terminal to sign in."}`
     );
   }
 }

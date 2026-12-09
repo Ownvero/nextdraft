@@ -14,6 +14,7 @@ import type { SettingsConfig } from "@/lib/types";
 interface CliStatus {
   claude: boolean;
   codex: boolean;
+  antigravity?: boolean;
   ffmpeg?: boolean;
   ytDlp?: boolean;
   whisper?: boolean;
@@ -29,7 +30,7 @@ interface OnboardingWizardProps {
   onToast: (msg: string) => void;
 }
 
-type EngineChoice = "mixed" | "claude" | "codex" | "api";
+type EngineChoice = "mixed" | "claude" | "codex" | "antigravity" | "api";
 
 const CHATGPT_HELPER_PROMPT = `Based on everything you know about me, summarize my creator profile in 5 short plain-text sections (no markdown formatting):
 1. About me & my 3 main content pillars
@@ -103,7 +104,34 @@ export default function OnboardingWizard({
         editor: { provider: "codex-cli", model: "default" },
       };
     }
+    if (engine === "antigravity") {
+      return {
+        chief: { provider: "antigravity-cli", model: "default" },
+        researcher: { provider: "antigravity-cli", model: "default" },
+        scriptwriter: { provider: "antigravity-cli", model: "default" },
+        outreach: { provider: "antigravity-cli", model: "default" },
+        editor: { provider: "antigravity-cli", model: "default" },
+      };
+    }
     if (engine === "api") {
+      if (apiKeys.openrouter.trim()) {
+        return {
+          chief: { provider: "openrouter", model: "anthropic/claude-sonnet-4" },
+          researcher: { provider: "openrouter", model: "google/gemini-2.5-flash" },
+          scriptwriter: { provider: "openrouter", model: "anthropic/claude-sonnet-4" },
+          outreach: { provider: "openrouter", model: "google/gemini-2.5-flash" },
+          editor: { provider: "openrouter", model: "anthropic/claude-sonnet-4" },
+        };
+      }
+      if (apiKeys.grok?.trim()) {
+        return {
+          chief: { provider: "grok", model: "grok-3" },
+          researcher: { provider: "grok", model: "grok-3-mini" },
+          scriptwriter: { provider: "grok", model: "grok-3" },
+          outreach: { provider: "grok", model: "grok-3-mini" },
+          editor: { provider: "grok", model: "grok-3" },
+        };
+      }
       if (apiKeys.gemini.trim()) {
         return {
           chief: { provider: "gemini", model: "gemini-2.5-flash" },
@@ -349,14 +377,19 @@ export default function OnboardingWizard({
                     label={`Codex CLI: ${cliStatus?.codex ? "Ready" : "Not installed"}`}
                     variant={cliStatus?.codex ? "success" : "neutral"}
                   />
+                  <Badge
+                    label={`Antigravity CLI: ${cliStatus?.antigravity ? "Ready" : "Not installed"}`}
+                    variant={cliStatus?.antigravity ? "success" : "neutral"}
+                  />
                 </div>
 
-                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
                   {(
                     [
-                      ["mixed", "Both ($0 CLI)"],
+                      ["mixed", "Mixed CLI"],
                       ["claude", "Claude Pro"],
                       ["codex", "ChatGPT Plus"],
+                      ["antigravity", "Antigravity"],
                       ["api", "API Keys"],
                     ] as [EngineChoice, string][]
                   ).map(([id, label]) => (
@@ -417,14 +450,35 @@ export default function OnboardingWizard({
                     </div>
                   )}
 
+                {engine === "antigravity" && !cliStatus?.antigravity && (
+                  <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-2 text-[11px]">
+                    <code className="truncate font-mono text-primary">
+                      curl -fsSL https://antigravity.google/cli/install.sh | bash &amp;&amp; agy
+                    </code>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(
+                          "curl -fsSL https://antigravity.google/cli/install.sh | bash && agy"
+                        );
+                        onToast("Copied Antigravity install command");
+                      }}
+                      className="shrink-0 rounded border border-[var(--color-border)] bg-[var(--color-background-surface)] px-2 py-0.5 text-[10px] font-medium text-primary"
+                    >
+                      Copy
+                    </button>
+                  </div>
+                )}
+
                 {engine === "api" && (
                   <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     {(
                       [
+                        ["openrouter", "OpenRouter API Key (All Models)", "sk-or-..."],
+                        ["grok", "Grok (xAI) API Key", "xai-..."],
                         ["gemini", "Google Gemini API Key", "AIza..."],
                         ["anthropic", "Anthropic API Key", "sk-ant-..."],
                         ["openai", "OpenAI API Key", "sk-..."],
-                        ["openrouter", "OpenRouter API Key", "sk-or-..."],
                       ] as const
                     ).map(([key, label, ph]) => (
                       <div key={key}>

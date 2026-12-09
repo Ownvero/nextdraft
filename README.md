@@ -2,7 +2,7 @@
 
 A local-first, multi-agent creator studio for **YouTube, Instagram, and TikTok**.
 
-Run your own research, scripting, autonomous video editing, and brand-deal outreach team locally on your machine using **Claude Pro** (`claude` CLI) and **ChatGPT Plus** (`codex` CLI) at **$0 extra API cost**, or plug in standard API keys (Gemini, Anthropic, OpenAI, OpenRouter, Ollama).
+Run your own research, scripting, autonomous video editing, and brand-deal outreach team locally on your machine using **Claude Pro** (`claude` CLI), **ChatGPT Plus** (`codex` CLI), or **Google Antigravity** (`agy` CLI) at **$0 extra API cost**, or plug in API keys (**OpenRouter**, **Grok / xAI**, **Gemini**, **Anthropic**, **OpenAI**, or local **Ollama**).
 
 ![AskLibz Studio Dashboard](docs/dashboard-light.png)
 

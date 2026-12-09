@@ -19,7 +19,9 @@ export type ProviderId =
   | "demo"
   | "claude-cli"
   | "codex-cli"
+  | "antigravity-cli"
   | "openrouter"
+  | "grok"
   | "anthropic"
   | "openai"
   | "gemini"
@@ -250,6 +252,7 @@ export interface SettingsConfig {
   profile: StudioProfileConfig;
   apiKeys: {
     openrouter: string;
+    grok?: string;
     anthropic: string;
     openai: string;
     gemini: string;

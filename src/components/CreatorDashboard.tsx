@@ -108,11 +108,24 @@ const PROVIDER_MODELS: Record<
     { value: "gpt-5", label: "GPT-5" },
     { value: "o4-mini", label: "o4-mini (Fast)" },
   ],
+  "antigravity-cli": [
+    { value: "default", label: "Auto (Antigravity Default)" },
+  ],
   openrouter: [
     { value: "anthropic/claude-sonnet-4", label: "Claude Sonnet 4" },
+    { value: "x-ai/grok-3", label: "Grok 3" },
+    { value: "x-ai/grok-3-mini", label: "Grok 3 Mini (Fast)" },
+    { value: "google/gemini-2.5-pro", label: "Gemini 2.5 Pro" },
+    { value: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash (Fast)" },
     { value: "openai/gpt-4o", label: "GPT-4o" },
     { value: "openai/gpt-4o-mini", label: "GPT-4o Mini (Cheap)" },
-    { value: "google/gemini-2.5-flash", label: "Gemini 2.5 Flash (Cheap)" },
+    { value: "deepseek/deepseek-chat-v3-0324", label: "DeepSeek V3 (Cheap)" },
+  ],
+  grok: [
+    { value: "grok-3", label: "Grok 3" },
+    { value: "grok-3-mini", label: "Grok 3 Mini (Fast)" },
+    { value: "grok-3-fast", label: "Grok 3 Fast" },
+    { value: "grok-2-vision-1212", label: "Grok 2 Vision" },
   ],
   gemini: [
     { value: "gemini-2.5-flash", label: "Gemini 2.5 Flash (Free Tier)" },
@@ -327,6 +340,7 @@ export default function CreatorDashboard() {
   const [cliStatus, setCliStatus] = useState<{
     claude: boolean;
     codex: boolean;
+    antigravity?: boolean;
     ffmpeg?: boolean;
     ytDlp?: boolean;
     whisper?: boolean;
@@ -871,7 +885,9 @@ export default function CreatorDashboard() {
     }
   };
 
-  const handleApplyRoutingPreset = async (preset: "claude" | "codex" | "mixed") => {
+  const handleApplyRoutingPreset = async (
+    preset: "claude" | "codex" | "antigravity" | "openrouter" | "grok" | "mixed"
+  ) => {
     if (!settingsDraft) return;
     const roleModels: SettingsConfig["roleModels"] =
       preset === "claude"
@@ -889,6 +905,30 @@ export default function CreatorDashboard() {
             scriptwriter: { provider: "codex-cli", model: "default" },
             outreach: { provider: "codex-cli", model: "default" },
             editor: { provider: "codex-cli", model: "default" },
+          }
+        : preset === "antigravity"
+        ? {
+            chief: { provider: "antigravity-cli", model: "default" },
+            researcher: { provider: "antigravity-cli", model: "default" },
+            scriptwriter: { provider: "antigravity-cli", model: "default" },
+            outreach: { provider: "antigravity-cli", model: "default" },
+            editor: { provider: "antigravity-cli", model: "default" },
+          }
+        : preset === "openrouter"
+        ? {
+            chief: { provider: "openrouter", model: "anthropic/claude-sonnet-4" },
+            researcher: { provider: "openrouter", model: "google/gemini-2.5-flash" },
+            scriptwriter: { provider: "openrouter", model: "anthropic/claude-sonnet-4" },
+            outreach: { provider: "openrouter", model: "google/gemini-2.5-flash" },
+            editor: { provider: "openrouter", model: "anthropic/claude-sonnet-4" },
+          }
+        : preset === "grok"
+        ? {
+            chief: { provider: "grok", model: "grok-3" },
+            researcher: { provider: "grok", model: "grok-3-mini" },
+            scriptwriter: { provider: "grok", model: "grok-3" },
+            outreach: { provider: "grok", model: "grok-3-mini" },
+            editor: { provider: "grok", model: "grok-3" },
           }
         : {
             chief: { provider: "codex-cli", model: "default" },
@@ -908,13 +948,15 @@ export default function CreatorDashboard() {
     setSavingSettings(false);
     if (res.ok) {
       await fetchState({ syncDrafts: true });
-      showToast(
-        preset === "claude"
-          ? "All agents set to Claude Pro"
-          : preset === "codex"
-          ? "All agents set to ChatGPT Plus"
-          : "Mixed routing restored"
-      );
+      const labels = {
+        claude: "All agents set to Claude Pro",
+        codex: "All agents set to ChatGPT Plus",
+        antigravity: "All agents set to Antigravity CLI",
+        openrouter: "All agents set to OpenRouter",
+        grok: "All agents set to Grok (xAI)",
+        mixed: "Mixed routing restored",
+      };
+      showToast(labels[preset]);
     }
   };
 
@@ -2208,6 +2250,7 @@ export default function CreatorDashboard() {
                       [
                         ["Claude CLI", cliStatus?.claude],
                         ["Codex CLI", cliStatus?.codex],
+                        ["Antigravity CLI", cliStatus?.antigravity],
                         ["FFmpeg", cliStatus?.ffmpeg],
                         ["yt-dlp", cliStatus?.ytDlp],
                         ["Whisper", cliStatus?.whisper],
@@ -2229,6 +2272,7 @@ export default function CreatorDashboard() {
                   {cliStatus &&
                     (!cliStatus.claude ||
                       !cliStatus.codex ||
+                      !cliStatus.antigravity ||
                       !cliStatus.ffmpeg ||
                       !cliStatus.ytDlp ||
                       !cliStatus.whisper) && (
@@ -2244,6 +2288,11 @@ export default function CreatorDashboard() {
                               "ChatGPT Plus",
                               !cliStatus.codex,
                               "npm install -g @openai/codex && codex login",
+                            ],
+                            [
+                              "Antigravity",
+                              !cliStatus.antigravity,
+                              "curl -fsSL https://antigravity.google/cli/install.sh | bash && agy",
                             ],
                             [
                               "Media tools",
@@ -2363,7 +2412,7 @@ export default function CreatorDashboard() {
                         disabled={savingSettings}
                         className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-2.5 py-1 text-[11px] font-medium text-primary hover:border-[var(--color-border-emphasized)] disabled:opacity-40"
                       >
-                        All Claude Pro
+                        Claude Pro
                       </button>
                       <button
                         type="button"
@@ -2371,7 +2420,31 @@ export default function CreatorDashboard() {
                         disabled={savingSettings}
                         className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-2.5 py-1 text-[11px] font-medium text-primary hover:border-[var(--color-border-emphasized)] disabled:opacity-40"
                       >
-                        All ChatGPT Plus
+                        ChatGPT Plus
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApplyRoutingPreset("antigravity")}
+                        disabled={savingSettings}
+                        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-2.5 py-1 text-[11px] font-medium text-primary hover:border-[var(--color-border-emphasized)] disabled:opacity-40"
+                      >
+                        Antigravity
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApplyRoutingPreset("openrouter")}
+                        disabled={savingSettings}
+                        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-2.5 py-1 text-[11px] font-medium text-primary hover:border-[var(--color-border-emphasized)] disabled:opacity-40"
+                      >
+                        OpenRouter
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleApplyRoutingPreset("grok")}
+                        disabled={savingSettings}
+                        className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-2.5 py-1 text-[11px] font-medium text-primary hover:border-[var(--color-border-emphasized)] disabled:opacity-40"
+                      >
+                        Grok
                       </button>
                       <button
                         type="button"
@@ -2419,8 +2492,10 @@ export default function CreatorDashboard() {
                         >
                           <option value="claude-cli">Claude Pro CLI ($0)</option>
                           <option value="codex-cli">ChatGPT Plus CLI ($0)</option>
+                          <option value="antigravity-cli">Antigravity CLI ($0)</option>
+                          <option value="openrouter">OpenRouter (All Models)</option>
+                          <option value="grok">Grok (xAI API)</option>
                           <option value="gemini">Google Gemini</option>
-                          <option value="openrouter">OpenRouter</option>
                           <option value="anthropic">Anthropic API</option>
                           <option value="openai">OpenAI API</option>
                           <option value="ollama">Ollama (Local)</option>
@@ -2484,10 +2559,11 @@ export default function CreatorDashboard() {
                   <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                     {(
                       [
+                        ["openrouter", "OpenRouter API Key (1 key for all models)", "sk-or-..."],
+                        ["grok", "Grok (xAI) API Key", "xai-..."],
                         ["gemini", "Google Gemini API Key", "AIza..."],
                         ["anthropic", "Anthropic API Key", "sk-ant-..."],
                         ["openai", "OpenAI API Key", "sk-..."],
-                        ["openrouter", "OpenRouter API Key", "sk-or-..."],
                       ] as const
                     ).map(([key, label, ph]) => (
                       <div key={key}>
