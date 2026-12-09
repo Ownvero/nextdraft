@@ -14,6 +14,7 @@ import {
   InstagramLogo,
   TelegramLogo,
   TikTokLogo,
+  XLogo,
   YouTubeLogo,
 } from "./SocialIcons";
 import type { SettingsConfig } from "@/lib/types";
@@ -27,7 +28,14 @@ interface PluginsTabProps {
   simulatingAlert: boolean;
 }
 
-type PluginKey = "gmail" | "instagram" | "youtube" | "tiktok" | "telegram" | "postiz";
+type PluginKey =
+  | "gmail"
+  | "instagram"
+  | "youtube"
+  | "tiktok"
+  | "twitter"
+  | "telegram"
+  | "postiz";
 
 export default function PluginsTab({
   settings,
@@ -65,6 +73,25 @@ export default function PluginsTab({
 
   const [ttSyncing, setTtSyncing] = useState(false);
   const [ttConnecting, setTtConnecting] = useState(false);
+  const [twSyncing, setTwSyncing] = useState(false);
+  const [twLive, setTwLive] = useState<{
+    connected: boolean;
+    handle: string;
+    error?: string;
+    profile?: {
+      username: string;
+      name?: string;
+      followersCount?: number;
+      tweetCount?: number;
+    };
+    tweets: {
+      id: string;
+      text: string;
+      likeCount?: number;
+      replyCount?: number;
+      permalink: string;
+    }[];
+  } | null>(null);
   const [ttLive, setTtLive] = useState<{
     connected: boolean;
     error?: string;
@@ -105,6 +132,17 @@ export default function PluginsTab({
       setTtLive(json);
     } finally {
       setTtSyncing(false);
+    }
+  };
+
+  const handleSyncTwitter = async () => {
+    setTwSyncing(true);
+    try {
+      const res = await fetch("/api/plugins/twitter", { cache: "no-store" });
+      const json = await res.json();
+      setTwLive(json);
+    } finally {
+      setTwSyncing(false);
     }
   };
 
@@ -157,6 +195,7 @@ export default function PluginsTab({
   const ttConnected = Boolean(
     draft.plugins.tiktok.accessToken || draft.plugins.tiktok.handle
   );
+  const twConnected = Boolean(draft.plugins.twitter?.handle);
   const tgConnected = Boolean(
     draft.proactive.telegramBotToken && draft.proactive.telegramChatId
   );
@@ -204,6 +243,16 @@ export default function PluginsTab({
       connected: ttConnected,
       badge: ttConnected ? `@${draft.plugins.tiktok.handle.replace(/^@/, "")}` : "Not linked",
       icon: <TikTokLogo size={28} />,
+      accent: "border-[var(--color-border)] bg-[var(--color-background-muted)]",
+    },
+    {
+      id: "twitter",
+      name: "X (Twitter)",
+      connected: twConnected,
+      badge: twConnected
+        ? `@${(draft.plugins.twitter?.handle || "").replace(/^@/, "")}`
+        : "Not linked",
+      icon: <XLogo size={28} />,
       accent: "border-[var(--color-border)] bg-[var(--color-background-muted)]",
     },
     {
@@ -820,6 +869,122 @@ export default function PluginsTab({
                         ))}
                       </div>
                     )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+
+        {expanded === "twitter" && (
+          <div className="space-y-4">
+            <h2 className="text-sm font-semibold text-primary">X (Twitter)</h2>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs text-secondary">
+                  X Handle
+                </label>
+                <input
+                  value={draft.plugins.twitter?.handle || ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      plugins: {
+                        ...draft.plugins,
+                        twitter: {
+                          connected: Boolean(e.target.value.trim()),
+                          handle: e.target.value,
+                          bearerToken: draft.plugins.twitter?.bearerToken || "",
+                        },
+                      },
+                    })
+                  }
+                  placeholder="@yourhandle"
+                  className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-2 text-xs text-primary outline-none focus:border-[var(--color-border-emphasized)]"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-secondary">
+                  X API Bearer Token (Optional, for live followers &amp; posts)
+                </label>
+                <input
+                  type="password"
+                  value={draft.plugins.twitter?.bearerToken || ""}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      plugins: {
+                        ...draft.plugins,
+                        twitter: {
+                          connected: Boolean(
+                            draft.plugins.twitter?.handle?.trim()
+                          ),
+                          handle: draft.plugins.twitter?.handle || "",
+                          bearerToken: e.target.value,
+                        },
+                      },
+                    })
+                  }
+                  placeholder="AAAA... (optional)"
+                  className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-2 text-xs text-primary outline-none focus:border-[var(--color-border-emphasized)]"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleSyncTwitter}
+                disabled={twSyncing}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] px-4 py-2 text-xs font-semibold text-primary hover:bg-[var(--color-overlay-hover)] disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${twSyncing ? "animate-spin" : ""}`}
+                />
+                {twSyncing ? "Syncing..." : "Test & Sync X"}
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  await saveDraft(draft);
+                  if (draft.plugins.twitter?.bearerToken) {
+                    await handleSyncTwitter();
+                  }
+                }}
+                disabled={saving}
+                className="hud-cta rounded-xl px-5 py-2 text-xs font-semibold"
+              >
+                {saving ? "Saving..." : "Save X Plugin"}
+              </button>
+            </div>
+
+            {twLive && (
+              <div className="mt-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] p-4">
+                {twLive.error ? (
+                  <div className="text-xs text-[var(--color-text-error)]">
+                    X API Error: {twLive.error}
+                  </div>
+                ) : twLive.profile ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-primary">
+                        @{twLive.profile.username}
+                      </div>
+                      <div className="mt-0.5 text-xs text-secondary">
+                        {twLive.profile.followersCount !== undefined
+                          ? `${twLive.profile.followersCount.toLocaleString()} followers`
+                          : "Connected"}
+                        {twLive.profile.tweetCount !== undefined
+                          ? ` · ${twLive.profile.tweetCount.toLocaleString()} posts`
+                          : ""}
+                      </div>
+                    </div>
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--color-text-success)]">
+                      <CheckCircle2 className="h-3.5 w-3.5" /> Live Verified
+                    </span>
+                  </div>
+                ) : (
+                  <div className="text-xs text-secondary">
+                    Handle linked (@{twLive.handle}). Add an X API Bearer Token to sync live followers.
                   </div>
                 )}
               </div>

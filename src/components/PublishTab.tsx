@@ -15,7 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import { Badge, Button } from "@astryxdesign/core";
-import { InstagramLogo, TikTokLogo, YouTubeLogo } from "./SocialIcons";
+import { InstagramLogo, TikTokLogo, XLogo, YouTubeLogo } from "./SocialIcons";
 import type { ContentCard, Platform, VideoJob } from "@/lib/types";
 
 interface PublishTabProps {
@@ -329,6 +329,7 @@ export default function PublishTab({
                           ["youtube", "YouTube / Shorts", YouTubeLogo],
                           ["instagram", "Instagram Reels", InstagramLogo],
                           ["tiktok", "TikTok", TikTokLogo],
+                          ["twitter", "X / Twitter", XLogo],
                         ] as const
                       ).map(([id, label, Logo]) => {
                         const active = platforms.includes(id);
@@ -558,10 +559,12 @@ export default function PublishTab({
                           <YouTubeLogo size={12} />
                         ) : p === "instagram" ? (
                           <InstagramLogo size={12} />
+                        ) : p === "twitter" ? (
+                          <XLogo size={12} />
                         ) : (
                           <TikTokLogo size={12} />
                         )}
-                        {p}
+                        {p === "twitter" ? "X" : p}
                       </span>
                     ))}
                     {c.postizPostId && (

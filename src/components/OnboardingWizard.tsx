@@ -7,6 +7,7 @@ import {
   GmailLogo,
   InstagramLogo,
   TikTokLogo,
+  XLogo,
   YouTubeLogo,
 } from "./SocialIcons";
 import type { SettingsConfig } from "@/lib/types";
@@ -81,6 +82,7 @@ export default function OnboardingWizard({
   const [ytHandle, setYtHandle] = useState(settings.plugins.youtube.handle || "");
   const [igHandle, setIgHandle] = useState(settings.plugins.instagram.handle || "");
   const [ttHandle, setTtHandle] = useState(settings.plugins.tiktok.handle || "");
+  const [twHandle, setTwHandle] = useState(settings.plugins.twitter?.handle || "");
   const [gmailAddress, setGmailAddress] = useState(
     settings.proactive.gmailAddress || ""
   );
@@ -207,6 +209,7 @@ export default function OnboardingWizard({
       const cleanYt = ytHandle.trim();
       const cleanIg = igHandle.trim();
       const cleanTt = ttHandle.trim();
+      const cleanTw = twHandle.trim();
 
       const nextSettings: SettingsConfig = {
         ...settings,
@@ -248,6 +251,15 @@ export default function OnboardingWizard({
                 settings.plugins.tiktok.accessToken ||
                 settings.plugins.tiktok.handle
             ),
+          },
+          twitter: {
+            ...(settings.plugins.twitter || {
+              connected: false,
+              handle: "",
+              bearerToken: "",
+            }),
+            handle: cleanTw || settings.plugins.twitter?.handle || "",
+            connected: Boolean(cleanTw || settings.plugins.twitter?.handle),
           },
         },
       };
@@ -632,6 +644,18 @@ export default function OnboardingWizard({
                   <input
                     value={ttHandle}
                     onChange={(e) => setTtHandle(e.target.value)}
+                    placeholder="@yourhandle"
+                    className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background-surface)] px-3 py-1.5 text-xs text-primary outline-none focus:border-[var(--color-border-emphasized)]"
+                  />
+                </div>
+
+                <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] p-3.5">
+                  <div className="mb-2 flex items-center gap-2 text-xs font-semibold text-primary">
+                    <XLogo size={20} /> X (Twitter)
+                  </div>
+                  <input
+                    value={twHandle}
+                    onChange={(e) => setTwHandle(e.target.value)}
                     placeholder="@yourhandle"
                     className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background-surface)] px-3 py-1.5 text-xs text-primary outline-none focus:border-[var(--color-border-emphasized)]"
                   />

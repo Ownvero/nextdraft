@@ -1,4 +1,4 @@
-export type Platform = "youtube" | "instagram" | "tiktok";
+export type Platform = "youtube" | "instagram" | "tiktok" | "twitter";
 
 export type PipelineStage =
   | "idea"
@@ -239,6 +239,16 @@ export interface ChannelPluginsConfig {
     codeVerifier?: string;
     oauthState?: string;
   };
+  twitter?: {
+    connected: boolean;
+    handle: string;
+    bearerToken?: string;
+  };
+}
+
+export interface CustomAgentConfig {
+  name: string;
+  roleLabel?: string;
 }
 
 export interface StudioProfileConfig {
@@ -250,6 +260,7 @@ export interface StudioProfileConfig {
 export interface SettingsConfig {
   onboardingCompleted?: boolean;
   profile: StudioProfileConfig;
+  customAgents?: Partial<Record<AgentRole, CustomAgentConfig>>;
   apiKeys: {
     openrouter: string;
     grok?: string;

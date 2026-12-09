@@ -3,6 +3,7 @@ import { readDb, getTodaySpendUsd } from "@/lib/store";
 import { fetchLiveInstagramData, type InstagramSyncResult } from "@/lib/instagram";
 import { fetchLiveTikTokData, type TikTokSyncResult } from "@/lib/tiktok";
 import { fetchLiveYouTubeData, type YouTubeSyncResult } from "@/lib/youtube";
+import { fetchLiveTwitterData, type TwitterSyncResult } from "@/lib/twitter";
 
 export const runtime = "nodejs";
 
@@ -11,6 +12,7 @@ interface CachedSocials {
   instagram: InstagramSyncResult;
   tiktok: TikTokSyncResult;
   youtube: YouTubeSyncResult;
+  twitter: TwitterSyncResult;
 }
 
 let socialCache: CachedSocials | null = null;
@@ -24,18 +26,21 @@ export async function GET(req: NextRequest) {
   let instagram: InstagramSyncResult;
   let tiktok: TikTokSyncResult;
   let youtube: YouTubeSyncResult;
+  let twitter: TwitterSyncResult;
 
   if (!forceRefresh && socialCache && now - socialCache.at < CACHE_TTL_MS) {
     instagram = socialCache.instagram;
     tiktok = socialCache.tiktok;
     youtube = socialCache.youtube;
+    twitter = socialCache.twitter;
   } else {
-    [instagram, tiktok, youtube] = await Promise.all([
+    [instagram, tiktok, youtube, twitter] = await Promise.all([
       fetchLiveInstagramData(),
       fetchLiveTikTokData({ maxPages: 1 }),
       fetchLiveYouTubeData(),
+      fetchLiveTwitterData(),
     ]);
-    socialCache = { at: now, instagram, tiktok, youtube };
+    socialCache = { at: now, instagram, tiktok, youtube, twitter };
   }
 
   const completedVideoJobs = (db.videoJobs || []).filter(
@@ -59,7 +64,8 @@ export async function GET(req: NextRequest) {
   const igFollowers = instagram.profile?.followersCount ?? 0;
   const ttFollowers = tiktok.profile?.followerCount ?? 0;
   const ytSubscribers = youtube.profile?.subscriberCount ?? 0;
-  const totalFollowers = igFollowers + ttFollowers + ytSubscribers;
+  const twFollowers = twitter.profile?.followersCount ?? 0;
+  const totalFollowers = igFollowers + ttFollowers + ytSubscribers + twFollowers;
 
   const igRecentLikes = instagram.media.reduce(
     (sum, m) => sum + (m.likeCount ?? 0),
@@ -99,6 +105,7 @@ export async function GET(req: NextRequest) {
       recentViews: ttRecentViews,
     },
     youtube,
+    twitter,
     gmail: {
       connected: Boolean(
         db.settings.proactive.gmailAddress &&

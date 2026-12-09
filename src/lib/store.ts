@@ -72,7 +72,13 @@ const DEFAULT_SETTINGS: SettingsConfig = {
       accessToken: "",
       refreshToken: "",
     },
+    twitter: {
+      connected: false,
+      handle: "",
+      bearerToken: "",
+    },
   },
+  customAgents: {},
 };
 
 function createSeedState(): DatabaseState {
@@ -261,6 +267,13 @@ export function readDb(): DatabaseState {
             ...DEFAULT_SETTINGS.plugins.tiktok,
             ...(parsed.settings?.plugins?.tiktok ?? {}),
           },
+          twitter: {
+            ...DEFAULT_SETTINGS.plugins.twitter!,
+            ...(parsed.settings?.plugins?.twitter ?? {}),
+          },
+        },
+        customAgents: {
+          ...(parsed.settings?.customAgents ?? {}),
         },
       },
     };
@@ -322,6 +335,28 @@ export function readPersona(role: AgentRole): string {
   const filePath = path.join(PERSONAS_DIR, `${role}.md`);
   if (!fs.existsSync(filePath)) return `You are the ${role} agent.`;
   return fs.readFileSync(filePath, "utf-8");
+}
+
+export function readPersonaFiles(): BrainFile[] {
+  ensureDirs();
+  const files = fs
+    .readdirSync(PERSONAS_DIR)
+    .filter((f) => f.endsWith(".md"))
+    .sort();
+  return files.map((filename) => ({
+    name: filename.replace(/\.md$/, ""),
+    filename,
+    content: fs.readFileSync(path.join(PERSONAS_DIR, filename), "utf-8"),
+  }));
+}
+
+export function writePersonaFile(filename: string, content: string): void {
+  ensureDirs();
+  const safeName = path.basename(filename);
+  if (!safeName.endsWith(".md")) {
+    throw new Error("Persona files must end in .md");
+  }
+  fs.writeFileSync(path.join(PERSONAS_DIR, safeName), content, "utf-8");
 }
 
 export function readSkillFiles(): BrainFile[] {

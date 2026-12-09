@@ -1,6 +1,6 @@
 # AskLibz Studio
 
-A local-first, multi-agent creator studio for **YouTube, Instagram, and TikTok**.
+A local-first, multi-agent creator studio for **YouTube, Instagram, TikTok, and X (Twitter)**.
 
 Run your own research, scripting, autonomous video editing, and brand-deal outreach team locally on your machine using **Claude Pro** (`claude` CLI), **ChatGPT Plus** (`codex` CLI), or **Google Antigravity** (`agy` CLI) at **$0 extra API cost**, or plug in API keys (**OpenRouter**, **Grok / xAI**, **Gemini**, **Anthropic**, **OpenAI**, or local **Ollama**).
 
@@ -16,7 +16,8 @@ Run your own research, scripting, autonomous video editing, and brand-deal outre
   - **Cutter**: Autonomous video editor (Claude Opus + HyperFrames + FFmpeg + Whisper) with rough-cut preview and revision loop.
   - **Outreach**: Watches Gmail for incoming brand partnerships, drafts tailored replies from your rate card, and pings you via macOS notifications or Telegram.
   - **Publisher**: Stages titles, captions, hashtags, and local/Postiz schedules.
-- **Editable Brand Brain (`data/brain/`)**: Plain Markdown files (`memory.md`, `voice.md`, `audience.md`, `sponsorships.md`, `visual-style.md`) that every agent reads automatically.
+- **Editable Brand Brain & Customizable Agents (`data/brain/`, `data/personas/`)**: Plain Markdown files and in-app agent renaming + prompt editing so every agent fits your workflow.
+- **1-Click Upstream Updates**: Pull new features directly from **Models -> Software Updates** (or `./update.sh`) without touching your local database, tokens, or Brand Brain files.
 - **100% Local & Private**: Your database (`data/db.json`), tokens, brand brain files, and videos stay on your machine and are git-ignored.
 
 ## Quick Start

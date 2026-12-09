@@ -83,6 +83,7 @@ interface DashboardState {
   settings: SettingsConfig;
   brainFiles: BrainFile[];
   skillFiles?: BrainFile[];
+  personaFiles?: BrainFile[];
 }
 
 const AGENT_META: Record<AgentRole, { name: string; persona: StudioPersona }> = {
@@ -332,11 +333,22 @@ export default function CreatorDashboard() {
 
   // Brain & Settings
   const [activeBrain, setActiveBrain] = useState("visual-style.md");
-  const [activeBrainFolder, setActiveBrainFolder] = useState<"brain" | "skills">("brain");
+  const [activeBrainFolder, setActiveBrainFolder] = useState<"brain" | "skills" | "personas">("brain");
   const [brainDraft, setBrainDraft] = useState("");
   const [savingBrain, setSavingBrain] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState<SettingsConfig | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
+  const [updateInfo, setUpdateInfo] = useState<{
+    supported?: boolean;
+    upToDate: boolean;
+    localSha?: string;
+    remoteSha?: string;
+    latestMessage?: string;
+    repoUrl?: string;
+    error?: string;
+  } | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [installingUpdate, setInstallingUpdate] = useState(false);
   const [cliStatus, setCliStatus] = useState<{
     claude: boolean;
     codex: boolean;
@@ -411,8 +423,44 @@ export default function CreatorDashboard() {
       .then((r) => r.json())
       .then((s) => setCliStatus(s))
       .catch(() => {});
+    fetch("/api/update", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((u) => setUpdateInfo(u))
+      .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const handleCheckForUpdates = async () => {
+    setCheckingUpdate(true);
+    try {
+      const res = await fetch("/api/update", { cache: "no-store" });
+      const json = await res.json();
+      setUpdateInfo(json);
+      showToast(
+        json.upToDate
+          ? "You're on the latest version"
+          : `Update available (${json.remoteSha || "new"})`
+      );
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const handleInstallUpdate = async () => {
+    if (installingUpdate) return;
+    setInstallingUpdate(true);
+    try {
+      const res = await fetch("/api/update", { method: "POST" });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "Update failed");
+      showToast(json.message || "Updated! Reload the app.");
+      await handleCheckForUpdates();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Update failed");
+    } finally {
+      setInstallingUpdate(false);
+    }
+  };
 
   const hasRunningVideoJob = Boolean(
     data?.videoJobs?.some((j) => j.status === "running")
@@ -471,6 +519,9 @@ export default function CreatorDashboard() {
       setSimulatingAlert(false);
     }
   };
+
+  const getAgentName = (role: AgentRole): string =>
+    data?.settings.customAgents?.[role]?.name?.trim() || AGENT_META[role].name;
 
   const activeCard =
     data?.cards.find((c) => c.id === activeCardId) || data?.cards[0] || null;
@@ -996,7 +1047,7 @@ export default function CreatorDashboard() {
   }[] = [
     {
       persona: "scout",
-      name: "Scout",
+      name: getAgentName("researcher"),
       working: isThinking && liveWorkingPersona === "scout",
       done: Boolean(activeCard?.researchNotes?.trim()),
       activity:
@@ -1009,7 +1060,7 @@ export default function CreatorDashboard() {
     },
     {
       persona: "script",
-      name: "Script",
+      name: getAgentName("scriptwriter"),
       working: isThinking && liveWorkingPersona === "script",
       done: Boolean(activeCard?.script?.trim()),
       activity:
@@ -1022,7 +1073,7 @@ export default function CreatorDashboard() {
     },
     {
       persona: "cutter",
-      name: "Cutter",
+      name: getAgentName("editor"),
       working: cutterRunning || (isThinking && liveWorkingPersona === "cutter"),
       done: Boolean(
         !cutterRunning &&
@@ -1159,6 +1210,15 @@ export default function CreatorDashboard() {
         </div>
 
         <div className="flex items-center gap-2.5">
+          {updateInfo && updateInfo.supported && !updateInfo.upToDate && (
+            <button
+              type="button"
+              onClick={() => setView("settings")}
+              className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-text-success)] transition hover:bg-emerald-500/25"
+            >
+              Update available
+            </button>
+          )}
           <button
             type="button"
             onClick={toggleThemeMode}
@@ -1358,6 +1418,13 @@ export default function CreatorDashboard() {
                   initials: "AL",
                 }
               }
+              agentNames={{
+                chief: getAgentName("chief"),
+                researcher: getAgentName("researcher"),
+                scriptwriter: getAgentName("scriptwriter"),
+                editor: getAgentName("editor"),
+                outreach: getAgentName("outreach"),
+              }}
               cards={data.cards}
               videoJobs={jobs}
               alerts={data.alerts || []}
@@ -1403,7 +1470,9 @@ export default function CreatorDashboard() {
                     />
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 text-xs">
-                        <span className="font-semibold text-primary">Director</span>
+                        <span className="font-semibold text-primary">
+                          {getAgentName("chief")}
+                        </span>
                         <span className="rounded border border-[var(--color-border)] bg-[var(--color-background-muted)] px-1.5 py-0.5 text-[10px] text-primary">
                           Head agent
                         </span>
@@ -1526,7 +1595,7 @@ export default function CreatorDashboard() {
                                   working={msgJob?.status === "running"}
                                 />
                                 <span className="text-[11px] font-semibold text-primary">
-                                  {meta.name}
+                                  {getAgentName(m.sender as AgentRole)}
                                 </span>
                                 <span className="text-[10px] text-secondary">
                                   {formatClock(m.createdAt)}
@@ -2172,6 +2241,37 @@ export default function CreatorDashboard() {
                     </div>
                   </div>
                   <div>
+                    <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-primary">
+                      Agent Personas
+                    </div>
+                    <div className="space-y-1.5">
+                      {(data.personaFiles || []).map((file) => {
+                        const roleKey = file.name as AgentRole;
+                        const label = AGENT_META[roleKey]
+                          ? `${getAgentName(roleKey)} (${file.filename})`
+                          : file.filename;
+                        return (
+                          <button
+                            key={file.filename}
+                            onClick={() => {
+                              setActiveBrainFolder("personas");
+                              setActiveBrain(file.filename);
+                              setBrainDraft(file.content);
+                            }}
+                            className={`w-full truncate rounded-xl border px-3 py-2 text-left font-mono text-xs ${
+                              activeBrainFolder === "personas" &&
+                              activeBrain === file.filename
+                                ? "hud-panel-active text-primary"
+                                : "border-[var(--color-border)] bg-[var(--color-background-muted)] text-secondary hover:text-primary"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div>
                     <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-amber-300">
                       Pluggable Skills
                     </div>
@@ -2460,16 +2560,49 @@ export default function CreatorDashboard() {
                     {(Object.keys(AGENT_META) as AgentRole[]).map((role) => (
                       <div
                         key={role}
-                        className="grid grid-cols-1 items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] p-3 sm:grid-cols-3"
+                        className="grid grid-cols-1 items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] p-3 sm:grid-cols-12"
                       >
-                        <div className="flex items-center gap-2.5">
+                        <div className="flex items-center gap-2 sm:col-span-4">
                           <AgentAvatar
                             persona={AGENT_META[role].persona}
                             size={24}
                           />
-                          <span className="text-xs font-semibold text-primary">
-                            {AGENT_META[role].name}
-                          </span>
+                          <input
+                            value={
+                              settingsDraft.customAgents?.[role]?.name ??
+                              AGENT_META[role].name
+                            }
+                            onChange={(e) =>
+                              setSettingsDraft({
+                                ...settingsDraft,
+                                customAgents: {
+                                  ...(settingsDraft.customAgents || {}),
+                                  [role]: {
+                                    ...(settingsDraft.customAgents?.[role] || {}),
+                                    name: e.target.value,
+                                  },
+                                },
+                              })
+                            }
+                            placeholder={AGENT_META[role].name}
+                            className="w-full min-w-0 rounded-md border border-transparent bg-transparent px-1.5 py-0.5 text-xs font-semibold text-primary outline-none hover:border-[var(--color-border)] focus:border-[var(--color-border-emphasized)] focus:bg-[var(--color-background-surface)]"
+                            title="Click to rename agent"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const personaFile = (data.personaFiles || []).find(
+                                (f) => f.filename === `${role}.md`
+                              );
+                              setActiveBrainFolder("personas");
+                              setActiveBrain(`${role}.md`);
+                              setBrainDraft(personaFile?.content || "");
+                              setView("brain");
+                            }}
+                            className="shrink-0 rounded-md border border-[var(--color-border)] bg-[var(--color-background-surface)] px-2 py-0.5 text-[10px] font-medium text-secondary hover:border-[var(--color-border-emphasized)] hover:text-primary"
+                          >
+                            Prompt
+                          </button>
                         </div>
                         <select
                           value={settingsDraft.roleModels[role].provider}
@@ -2488,7 +2621,7 @@ export default function CreatorDashboard() {
                               },
                             });
                           }}
-                          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-surface)] px-2.5 py-1.5 text-xs text-primary"
+                          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-surface)] px-2.5 py-1.5 text-xs text-primary sm:col-span-4"
                         >
                           <option value="claude-cli">Claude Pro CLI ($0)</option>
                           <option value="codex-cli">ChatGPT Plus CLI ($0)</option>
@@ -2526,7 +2659,7 @@ export default function CreatorDashboard() {
                               },
                             })
                           }
-                          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-surface)] px-2.5 py-1.5 text-xs text-primary"
+                          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-surface)] px-2.5 py-1.5 text-xs text-primary sm:col-span-4"
                         >
                           {(
                             PROVIDER_MODELS[
@@ -2596,6 +2729,55 @@ export default function CreatorDashboard() {
                     >
                       {savingSettings ? "Saving..." : "Save Keys & Profile"}
                     </button>
+                  </div>
+                </div>
+
+                <div className="hud-panel rounded-2xl p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-semibold text-primary">
+                        Software Updates
+                      </h2>
+                      <div className="mt-0.5 text-xs text-secondary">
+                        {updateInfo?.localSha
+                          ? `Installed: ${updateInfo.localSha}`
+                          : "Ownvero/asklibz-studio"}
+                        {updateInfo && !updateInfo.upToDate && updateInfo.remoteSha
+                          ? ` -> New: ${updateInfo.remoteSha}${
+                              updateInfo.latestMessage
+                                ? ` (${updateInfo.latestMessage})`
+                                : ""
+                            }`
+                          : updateInfo?.upToDate
+                          ? " · Up to date"
+                          : ""}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        label={checkingUpdate ? "Checking..." : "Check for Updates"}
+                        variant="secondary"
+                        size="sm"
+                        icon={
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              checkingUpdate ? "animate-spin" : ""
+                            }`}
+                          />
+                        }
+                        onClick={handleCheckForUpdates}
+                        isDisabled={checkingUpdate || installingUpdate}
+                      />
+                      {updateInfo && updateInfo.supported && !updateInfo.upToDate && (
+                        <Button
+                          label={installingUpdate ? "Updating..." : "Install Update"}
+                          variant="primary"
+                          size="sm"
+                          onClick={handleInstallUpdate}
+                          isDisabled={installingUpdate}
+                        />
+                      )}
+                    </div>
                   </div>
                 </div>
               </div>

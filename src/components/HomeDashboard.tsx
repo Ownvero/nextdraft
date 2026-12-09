@@ -20,6 +20,7 @@ import {
 import {
   InstagramLogo,
   TikTokLogo,
+  XLogo,
   YouTubeLogo,
 } from "./SocialIcons";
 import JarvisCommandCore, { type JarvisAgentNode } from "./JarvisCommandCore";
@@ -101,6 +102,26 @@ interface AnalyticsPayload {
       videoCountText?: string;
     };
   };
+  twitter?: {
+    connected: boolean;
+    handle: string;
+    error?: string;
+    profile?: {
+      id: string;
+      username: string;
+      name?: string;
+      followersCount?: number;
+      tweetCount?: number;
+    };
+    tweets: {
+      id: string;
+      text: string;
+      createdAt?: string;
+      likeCount?: number;
+      replyCount?: number;
+      permalink: string;
+    }[];
+  };
   gmail: {
     connected: boolean;
     watching: boolean;
@@ -115,6 +136,7 @@ interface HomeDashboardProps {
     studioName: string;
     initials: string;
   };
+  agentNames?: Partial<Record<"chief" | "researcher" | "scriptwriter" | "editor" | "outreach", string>>;
   cards: ContentCard[];
   videoJobs: VideoJob[];
   alerts: ProactiveAlert[];
@@ -157,6 +179,7 @@ function formatShortDate(isoOrUnix?: string | number): string {
 
 export default function HomeDashboard({
   profile,
+  agentNames,
   cards,
   videoJobs,
   alerts,
@@ -351,7 +374,13 @@ export default function HomeDashboard({
   const ttFollowers = analytics?.tiktok.profile?.followerCount;
   const ytSubscribers = analytics?.youtube.profile?.subscriberCount;
   const ytVideoCount = analytics?.youtube.profile?.videoCount;
-  const totalAudience = (igFollowers ?? 0) + (ttFollowers ?? 0) + (ytSubscribers ?? 0);
+  const twFollowers = analytics?.twitter?.profile?.followersCount;
+  const twConnected = Boolean(analytics?.twitter?.connected);
+  const totalAudience =
+    (igFollowers ?? 0) +
+    (ttFollowers ?? 0) +
+    (ytSubscribers ?? 0) +
+    (twFollowers ?? 0);
 
   const confirmedScriptsCount = cards.filter((c) => Boolean(c.script?.trim())).length;
   const videosMadeCount =
@@ -360,7 +389,9 @@ export default function HomeDashboard({
   const connectedChannelsCount =
     (analytics?.instagram.connected ? 1 : 0) +
     (analytics?.tiktok.connected ? 1 : 0) +
-    (analytics?.youtube.connected ? 1 : 0);
+    (analytics?.youtube.connected ? 1 : 0) +
+    (twConnected ? 1 : 0);
+  const totalChannelsCount = twConnected ? 4 : 3;
 
   const firstReadyCard = readyToPostCards[0] || cards[0];
   const firstScriptCard = needFootageCards[0] || cards.find((c) => c.script?.trim()) || cards[0];
@@ -374,7 +405,7 @@ export default function HomeDashboard({
   const jarvisAgents: JarvisAgentNode[] = [
     {
       id: "director",
-      name: "Director",
+      name: agentNames?.chief?.trim() || "Director",
       role: "Head Agent",
       modelLabel: "ChatGPT Plus · Orchestrator",
       statusText:
@@ -398,7 +429,7 @@ export default function HomeDashboard({
     },
     {
       id: "scout",
-      name: "Scout",
+      name: agentNames?.researcher?.trim() || "Scout",
       role: "Research & Intel",
       modelLabel: "ChatGPT Plus · YT + Socials",
       statusText: scoutBusy
@@ -425,7 +456,7 @@ export default function HomeDashboard({
     },
     {
       id: "script",
-      name: "Script",
+      name: agentNames?.scriptwriter?.trim() || "Script",
       role: "Hooks & Voice",
       modelLabel: "Claude Sonnet · Voice",
       statusText: scriptBusy
@@ -448,7 +479,7 @@ export default function HomeDashboard({
     },
     {
       id: "cutter",
-      name: "Cutter",
+      name: agentNames?.editor?.trim() || "Cutter",
       role: "Autonomous Editor",
       modelLabel: "Claude Opus · HyperFrames",
       statusText:
@@ -471,7 +502,7 @@ export default function HomeDashboard({
     },
     {
       id: "thumbnail",
-      name: "Outreach",
+      name: agentNames?.outreach?.trim() || "Outreach",
       role: "Brand Deals Watcher",
       modelLabel: "Claude Sonnet · Gmail",
       statusText: outreachBusy
@@ -505,13 +536,14 @@ export default function HomeDashboard({
       id: "publisher",
       name: "Publisher",
       role: "Multi-Platform Ship",
-      modelLabel: `${connectedChannelsCount}/3 Channels Linked`,
+      modelLabel: `${connectedChannelsCount}/${totalChannelsCount} Channels Linked`,
       statusText:
         connectedChannelsCount > 0
           ? `${[
               analytics?.instagram.connected ? "IG" : null,
               analytics?.tiktok.connected ? "TT" : null,
               analytics?.youtube.connected ? "YT" : null,
+              twConnected ? "X" : null,
             ]
               .filter(Boolean)
               .join(" · ")} connected`
@@ -519,9 +551,12 @@ export default function HomeDashboard({
       detailText:
         readyToPostCards.length > 0
           ? `${readyToPostCards.length} rough cut(s) ready to package with captions and publish.`
-          : "Instagram, TikTok & YouTube accounts linked and standing by.",
+          : "Channels linked and standing by.",
       accentHex: "#63e675",
-      badge: connectedChannelsCount > 0 ? `${connectedChannelsCount}/3 LIVE` : undefined,
+      badge:
+        connectedChannelsCount > 0
+          ? `${connectedChannelsCount}/${totalChannelsCount} LIVE`
+          : undefined,
       active: false,
       ctaLabel: "Manage Plugins",
       onAction: onOpenPlugins,
@@ -550,8 +585,12 @@ export default function HomeDashboard({
           }
         />
 
-        {/* TOP 4 LIVE METRIC CARDS */}
-        <section className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4">
+        {/* TOP LIVE METRIC CARDS */}
+        <section
+          className={`grid grid-cols-1 gap-3.5 sm:grid-cols-2 ${
+            twConnected ? "xl:grid-cols-5" : "xl:grid-cols-4"
+          }`}
+        >
           {/* 1. Instagram */}
           <div className="hud-panel flex flex-col justify-between rounded-2xl p-4">
             <div className="flex items-center justify-between">
@@ -688,6 +727,50 @@ export default function HomeDashboard({
               </div>
             </div>
           </div>
+
+          {/* 3b. X (Twitter) when connected */}
+          {twConnected && (
+            <div className="hud-panel flex flex-col justify-between rounded-2xl p-4">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <XLogo size={32} />
+                  <div>
+                    <div className="text-xs font-semibold text-primary">X</div>
+                    <div className="text-[10px] text-secondary">
+                      @{analytics?.twitter?.profile?.username || analytics?.twitter?.handle?.replace(/^@/, "")}
+                    </div>
+                  </div>
+                </div>
+                <Badge
+                  label={
+                    loading
+                      ? "..."
+                      : twFollowers !== undefined
+                      ? "Live"
+                      : "Linked"
+                  }
+                  variant="success"
+                />
+              </div>
+              <div className="mt-4">
+                <div className="text-2xl font-bold tracking-tight text-primary">
+                  {loading
+                    ? "-"
+                    : twFollowers !== undefined
+                    ? twFollowers.toLocaleString()
+                    : "-"}
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[11px] text-secondary">
+                  <span>Followers</span>
+                  {analytics?.twitter?.profile?.tweetCount !== undefined ? (
+                    <span className="text-primary">
+                      {analytics.twitter.profile.tweetCount.toLocaleString()} posts
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* 4. Brand Deals */}
           <div className="hud-panel flex flex-col justify-between rounded-2xl p-4">

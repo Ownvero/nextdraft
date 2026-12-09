@@ -4,6 +4,7 @@ import {
   getTodaySpendUsd,
   readBrainFiles,
   readDb,
+  readPersonaFiles,
   readSkillFiles,
 } from "@/lib/store";
 import { ensureProactiveWatcherStarted } from "@/lib/proactive-watcher";
@@ -16,6 +17,7 @@ export async function GET() {
   const db = readDb();
   const brainFiles = readBrainFiles();
   const skillFiles = readSkillFiles();
+  const personaFiles = readPersonaFiles();
   return NextResponse.json({
     cards: db.cards,
     leads: db.leads,
@@ -29,5 +31,6 @@ export async function GET() {
     settings: db.settings,
     brainFiles,
     skillFiles,
+    personaFiles,
   });
 }

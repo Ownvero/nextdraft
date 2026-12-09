@@ -138,6 +138,34 @@ export function GmailLogo({ size = 20, className = "" }: LogoProps) {
   );
 }
 
+/** Official X (Twitter) geometric brand icon */
+export function XLogo({ size = 20, className = "" }: LogoProps) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      className={`shrink-0 ${className}`}
+      aria-label="X"
+    >
+      <rect width="24" height="24" rx="6" fill="#09090b" />
+      <rect
+        x="0.5"
+        y="0.5"
+        width="23"
+        height="23"
+        rx="5.5"
+        stroke="rgba(255,255,255,0.14)"
+      />
+      <path
+        d="M16.99 5.5h2.29l-5.01 5.72L20.16 19h-4.61l-3.61-4.72L7.8 19H5.51l5.36-6.12L5.22 5.5h4.73l3.27 4.32 3.77-4.32Zm-.8 12.13h1.27L9.24 6.8H7.88l8.31 10.83Z"
+        fill="#FFFFFF"
+      />
+    </svg>
+  );
+}
+
 /** Authentic Telegram paper-plane circle logo */
 export function TelegramLogo({ size = 20, className = "" }: LogoProps) {
   return (
