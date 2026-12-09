@@ -1,0 +1,84 @@
+import { NextRequest, NextResponse } from "next/server";
+import { exchangeTikTokCode } from "@/lib/tiktok";
+import { readDb } from "@/lib/store";
+
+export const runtime = "nodejs";
+
+function renderStatusHtml(
+  ok: boolean,
+  title: string,
+  detail: string,
+  studioName = "Creator Studio"
+): NextResponse {
+  const accent = ok ? "#16a34a" : "#dc2626";
+  const badge = ok ? "Connected" : "Connection Failed";
+  const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${studioName} | ${badge}</title>
+  <style>
+    body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+           background:#f3f5f8; color:#0f172a; font-family:-apple-system,BlinkMacSystemFont,"Inter",sans-serif; padding:24px; }
+    .card { max-width:440px; width:100%; background:#fff; border:1px solid rgba(15,23,42,0.1);
+            border-radius:20px; padding:28px; box-shadow:0 12px 32px rgba(15,23,42,0.08); text-align:center; }
+    .pill { display:inline-block; padding:4px 12px; border-radius:999px; font-size:12px; font-weight:600;
+            color:#fff; background:${accent}; margin-bottom:14px; }
+    h1 { margin:0 0 8px; font-size:20px; font-weight:700; }
+    p { margin:0 0 20px; font-size:14px; color:#526071; line-height:1.5; }
+    .btn { display:inline-block; padding:10px 18px; border-radius:10px; background:#111827; color:#fff;
+           text-decoration:none; font-size:13px; font-weight:600; cursor:pointer; border:none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="pill">${badge}</div>
+    <h1>${title}</h1>
+    <p>${detail}</p>
+    <button class="btn" onclick="window.close()">Close This Tab</button>
+  </div>
+</body>
+</html>`;
+  return new NextResponse(html, {
+    status: ok ? 200 : 400,
+    headers: { "Content-Type": "text/html; charset=utf-8" },
+  });
+}
+
+export async function GET(req: NextRequest) {
+  const { searchParams } = new URL(req.url);
+  const code = searchParams.get("code");
+  const state = searchParams.get("state");
+  const error = searchParams.get("error");
+  const errorDesc = searchParams.get("error_description");
+
+  const db = readDb();
+  const studioName = db.settings.profile?.studioName?.trim() || "Creator Studio";
+  const ttHandle = db.settings.plugins.tiktok.handle?.trim() || "TikTok";
+
+  if (error || !code) {
+    return renderStatusHtml(
+      false,
+      "TikTok Authorization Canceled",
+      errorDesc || error || "TikTok did not return an authorization code.",
+      studioName
+    );
+  }
+
+  const result = await exchangeTikTokCode(code, state);
+  if (!result.ok) {
+    return renderStatusHtml(
+      false,
+      "TikTok Token Exchange Failed",
+      result.error || `Please double-check your Sandbox Client Key and Sandbox Client Secret in ${studioName} -> Plugins -> TikTok.`,
+      studioName
+    );
+  }
+
+  return renderStatusHtml(
+    true,
+    `TikTok Connected to ${studioName}`,
+    `Your ${ttHandle} account is linked. You can close this browser tab and click Sync Live in the app.`,
+    studioName
+  );
+}

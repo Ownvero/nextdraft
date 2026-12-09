@@ -1,0 +1,33 @@
+import { NextResponse } from "next/server";
+import {
+  getMonthSpendUsd,
+  getTodaySpendUsd,
+  readBrainFiles,
+  readDb,
+  readSkillFiles,
+} from "@/lib/store";
+import { ensureProactiveWatcherStarted } from "@/lib/proactive-watcher";
+import { getActiveChats } from "@/lib/agents";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  ensureProactiveWatcherStarted();
+  const db = readDb();
+  const brainFiles = readBrainFiles();
+  const skillFiles = readSkillFiles();
+  return NextResponse.json({
+    cards: db.cards,
+    leads: db.leads,
+    messages: db.messages,
+    costLogs: db.costLogs.slice(-50).reverse(),
+    videoJobs: db.videoJobs,
+    alerts: db.alerts,
+    activeChats: getActiveChats(),
+    todaySpendUsd: getTodaySpendUsd(db.costLogs),
+    monthSpendUsd: getMonthSpendUsd(db.costLogs),
+    settings: db.settings,
+    brainFiles,
+    skillFiles,
+  });
+}

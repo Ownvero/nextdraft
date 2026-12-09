@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+echo ""
+echo "AskLibz Studio Setup"
+echo "===================="
+
+# 1. Check Node.js
+if ! command -v node >/dev/null 2>&1; then
+  echo "[x] Node.js 20+ is required. Install it from https://nodejs.org or via 'brew install node'."
+  exit 1
+fi
+echo "[ok] Node.js $(node -v)"
+
+# 2. Install npm packages
+echo ""
+echo "Installing dependencies..."
+npm install
+
+# 3. Seed local Brand Brain templates if empty
+mkdir -p data/brain
+if [ -d data/brain-templates ] && [ -z "$(ls -A data/brain/*.md 2>/dev/null || true)" ]; then
+  cp data/brain-templates/*.md data/brain/
+  echo "[ok] Seeded starter Brand Brain files in data/brain/"
+fi
+
+# 4. Check optional local tools
+echo ""
+echo "Checking optional local tools:"
+check_bin() {
+  local bin="$1"
+  local label="$2"
+  local hint="$3"
+  if command -v "$bin" >/dev/null 2>&1; then
+    echo "  [ok] $label"
+  else
+    echo "  [--] $label (optional: $hint)"
+  fi
+}
+
+check_bin "claude" "Claude CLI ($0 Pro routing)" "npm i -g @anthropic-ai/claude-code && claude login"
+check_bin "codex" "Codex CLI ($0 ChatGPT Plus routing)" "npm i -g @openai/codex && codex login"
+check_bin "ffmpeg" "FFmpeg (video editing & frame extraction)" "brew install ffmpeg"
+check_bin "yt-dlp" "yt-dlp (reference video & research)" "brew install yt-dlp"
+check_bin "whisper-cli" "whisper-cpp (local transcription)" "brew install whisper-cpp"
+check_bin "python3" "Python 3 (Gmail watcher & video inspector)" "brew install python"
+check_bin "cloudflared" "cloudflared (1-click local MP4 -> Instagram Reels)" "brew install cloudflared"
+
+echo ""
+echo "Setup complete."
+echo "Start the studio with:  npm run dev"
+echo "Then open:              http://localhost:3000"
+echo ""
+echo "First-time steps inside the app:"
+echo "  1. Open Models -> set your Name, Studio Name, and CLI or API keys."
+echo "  2. Open Brain & Skills -> fill in data/brain/memory.md & voice.md."
+echo "  3. Open Plugins -> link YouTube, Instagram, TikTok, or Gmail (see docs/CONNECT_SOCIALS.md)."
+echo ""

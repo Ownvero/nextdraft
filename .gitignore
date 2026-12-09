@@ -1,0 +1,17 @@
+node_modules/
+.next/
+out/
+.env
+.env.*
+!.env.local.example
+data/db.json
+data/db.json.tmp
+data/brain/*.md
+data/media/
+data/video-jobs/
+scripts/render-captions
+__pycache__/
+*.pyc
+tsconfig.tsbuildinfo
+*.log
+.DS_Store

@@ -1,0 +1,176 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Layered reset compatible with Meta Astryx (@layer reset, astryx-base, astryx-theme) */
+@layer reset {
+  *, *::before, *::after {
+    box-sizing: border-box;
+    border-width: 0;
+    border-style: solid;
+    border-color: var(--color-border);
+  }
+  button {
+    background-color: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  a {
+    color: inherit;
+    text-decoration: none;
+  }
+}
+
+:root {
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* Astryx Brand Theme Overrides (AskLibz Royal Blue & Clean Neutral Accents) */
+@layer astryx-theme {
+  :root {
+    --color-accent: light-dark(#111827, #ffffff);
+    --color-on-accent: light-dark(#ffffff, #09090b);
+    --color-background-body: light-dark(#f3f5f8, #111113);
+    --color-background-surface: light-dark(#ffffff, #1b1b1f);
+    --color-background-card: light-dark(#ffffff, #1b1b1f);
+    --color-background-muted: light-dark(#eaedf2, #232329);
+    --color-border: light-dark(rgba(15, 23, 42, 0.09), rgba(255, 255, 255, 0.09));
+    --color-border-emphasized: light-dark(rgba(15, 23, 42, 0.2), rgba(255, 255, 255, 0.22));
+    --color-text-primary: light-dark(#0f172a, #f4f4f5);
+    --color-text-secondary: light-dark(#526071, #a1a1aa);
+  }
+}
+
+body {
+  background-color: var(--color-background-body);
+  color: var(--color-text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Display",
+    "Segoe UI", Roboto, sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+/* Semantic Astryx-powered surfaces that automatically adapt to Light & Dark mode */
+.hud-panel {
+  background-color: var(--color-background-card);
+  border: 1px solid var(--color-border);
+  box-shadow: var(--shadow-low);
+}
+
+.hud-panel-active {
+  background-color: var(--color-background-surface);
+  border: 1px solid var(--color-border-emphasized);
+  box-shadow: var(--shadow-med);
+}
+
+.hud-top-beam {
+  background-color: var(--color-background-surface);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.hud-grid {
+  background-image: radial-gradient(
+    light-dark(rgba(15, 23, 42, 0.06), rgba(255, 255, 255, 0.05)) 1px,
+    transparent 1px
+  );
+  background-size: 20px 20px;
+}
+
+.hud-cta {
+  background-color: var(--color-accent);
+  color: var(--color-on-accent);
+  box-shadow: var(--shadow-low);
+}
+.hud-cta:hover {
+  opacity: 0.9;
+}
+
+.hud-hatch {
+  display: none;
+}
+
+/* Semantic surface & text utilities that flip seamlessly in Light/Dark mode */
+.surface-app {
+  background-color: var(--color-background-body);
+  color: var(--color-text-primary);
+}
+.surface-sidebar {
+  background-color: var(--color-background-surface);
+  border-color: var(--color-border);
+}
+.surface-inset {
+  background-color: var(--color-background-muted);
+  border-color: var(--color-border);
+}
+.surface-card {
+  background-color: var(--color-background-card);
+  border-color: var(--color-border);
+}
+.text-primary {
+  color: var(--color-text-primary);
+}
+.text-secondary {
+  color: var(--color-text-secondary);
+}
+
+/* Smooth agent & crew animations */
+@keyframes hudSpinSlow {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes hudSpinReverse {
+  from { transform: rotate(360deg); }
+  to { transform: rotate(0deg); }
+}
+@keyframes agentWorkBob {
+  0%, 100% { transform: translateY(0px) scale(1); }
+  50% { transform: translateY(-2.5px) scale(1.06); }
+}
+@keyframes agentOrbit {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes jarvisBeamFlow {
+  from { stroke-dashoffset: 48; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes jarvisFloat {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-3px); }
+}
+@keyframes jarvisSweep {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+@keyframes jarvisEq {
+  0%, 100% { transform: scaleY(0.3); }
+  50% { transform: scaleY(1); }
+}
+
+.animate-hud-spin { animation: hudSpinSlow 18s linear infinite; }
+.animate-hud-spin-rev { animation: hudSpinReverse 14s linear infinite; }
+.animate-agent-bob { animation: agentWorkBob 1.15s ease-in-out infinite; }
+.animate-agent-orbit { animation: agentOrbit 2.2s linear infinite; }
+.animate-jarvis-beam { animation: jarvisBeamFlow 2.8s linear infinite; }
+.animate-jarvis-beam-fast { animation: jarvisBeamFlow 0.9s linear infinite; }
+.animate-jarvis-float { animation: jarvisFloat 4.5s ease-in-out infinite; }
+.animate-jarvis-sweep { animation: jarvisSweep 18s linear infinite; }
+.animate-jarvis-eq { animation: jarvisEq 1.2s ease-in-out infinite; transform-origin: bottom; }
+
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: light-dark(rgba(15, 23, 42, 0.16), rgba(255, 255, 255, 0.16));
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: light-dark(rgba(15, 23, 42, 0.3), rgba(255, 255, 255, 0.3));
+}
