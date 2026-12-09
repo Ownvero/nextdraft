@@ -45,6 +45,14 @@ Configure globally with 1-click presets or assign a different model per agent in
   - **OpenRouter** (1 key for Claude, Grok, Gemini, GPT, DeepSeek)
   - **Grok (xAI)**, **Google Gemini**, **Anthropic**, **OpenAI**, and local **Ollama**
 
+## Video Project Export
+
+Open any project's **Video** tab (or any Cutter edit in chat) to export editable timeline project files with linked video/audio tracks and source footage bins:
+
+- **Adobe Premiere Pro** (`.xml`, FCP7 XML v5)
+- **DaVinci Resolve** (`.fcpxml`, Final Cut Pro XML v1.10)
+- **Bang On Pro / Kdenlive** (`.kdenlive`, MLT v1.1, with 1-click **Open directly in Bang On Pro** on macOS when installed)
+
 ## Keeping Up to Date
 
 Whenever new updates ship to `Ownvero/asklibz-studio`, the app displays an **Update available** badge in the top bar:
