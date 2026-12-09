@@ -48,7 +48,15 @@ TikTok requires a developer Sandbox app for personal local dashboards.
 
 ---
 
-## 5. Telegram Alerts (Optional)
+## 5. X (Twitter)
+
+1. Open **Plugins -> X (Twitter)** and enter your X handle (`@yourhandle`).
+2. *(Optional)* Paste an **X API v2 Bearer Token** from [developer.x.com](https://developer.x.com) to sync live follower counts and recent posts on your Dashboard.
+3. Click **Save X Plugin**.
+
+---
+
+## 6. Telegram Alerts (Optional)
 
 1. Message `@BotFather` on Telegram and run `/newbot` to get your Bot Token.
 2. Message your new bot once, then visit `https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates` to copy your numeric `chat.id`.

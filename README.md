@@ -2,23 +2,23 @@
 
 A local-first, multi-agent creator studio for **YouTube, Instagram, TikTok, and X (Twitter)**.
 
-Run your own research, scripting, autonomous video editing, and brand-deal outreach team locally on your machine using **Claude Pro** (`claude` CLI), **ChatGPT Plus** (`codex` CLI), or **Google Antigravity** (`agy` CLI) at **$0 extra API cost**, or plug in API keys (**OpenRouter**, **Grok / xAI**, **Gemini**, **Anthropic**, **OpenAI**, or local **Ollama**).
+Run your own research, scripting, autonomous video editing, brand-deal outreach, and publishing team locally on your machine using **Claude Pro** (`claude` CLI), **ChatGPT Plus** (`codex` CLI), or **Google Antigravity** (`agy` CLI) at **$0 extra API cost**, or plug in API keys (**OpenRouter**, **Grok / xAI**, **Gemini**, **Anthropic**, **OpenAI**, or local **Ollama**).
 
 ![AskLibz Studio Dashboard](docs/dashboard-light.png)
 
-## Features
+## What's Inside
 
-- **Live Creator Dashboard**: Track Instagram followers, TikTok followers, YouTube subscribers, recent posts, and daily actions from one screen (Light and Dark mode built on Meta Astryx).
-- **6-Agent Crew**:
-  - **Director**: Head orchestrator that routes tasks and keeps full project continuity.
+- **Live Multi-Platform Dashboard**: Track Instagram followers, TikTok followers, YouTube subscribers, X (Twitter) followers, recent posts, and daily actions from one screen (Light and Dark mode built on Meta Astryx).
+- **3-Step First-Run Setup Guide**: Launches automatically for new users to set up their studio profile, AI engine, plain-English Brand Brain (no Markdown required), and social handles in under 2 minutes.
+- **6 Customizable Agents**: Rename any agent and edit its system prompt (`data/personas/*.md`) right inside the app:
+  - **Director**: Head orchestrator that routes work and keeps full project continuity.
   - **Scout**: Researches outlier videos and visually inspects reference videos with `yt-dlp`, `ffmpeg`, and `whisper-cli`.
-  - **Script**: Drafts hooks and talking-point scripts in your voice, with explicit **Confirm as Script** control.
-  - **Cutter**: Autonomous video editor (Claude Opus + HyperFrames + FFmpeg + Whisper) with rough-cut preview and revision loop.
-  - **Outreach**: Watches Gmail for incoming brand partnerships, drafts tailored replies from your rate card, and pings you via macOS notifications or Telegram.
-  - **Publisher**: Stages titles, captions, hashtags, and local/Postiz schedules.
-- **Editable Brand Brain & Customizable Agents (`data/brain/`, `data/personas/`)**: Plain Markdown files and in-app agent renaming + prompt editing so every agent fits your workflow.
+  - **Script**: Drafts hooks and talking-point scripts in your voice. Confirmed scripts save into organized **project folders** (move between folders or projects without overwriting older takes).
+  - **Cutter**: Autonomous video editor (Claude Opus + HyperFrames + FFmpeg + Whisper) with rough-cut playback, revision loop, and Finder reveal for Premiere Pro.
+  - **Outreach**: Watches Gmail for brand deals and replies from active contacts, drafts 3 tailored replies from your rate card, pings you via macOS notifications or Telegram, and keeps every incoming email in a persistent **Outreach Inbox**.
+  - **Publisher**: Dedicated full-screen **Publish** hub with video preview, 1-click copy, content plan, direct **MP4 -> TikTok Drafts**, 1-click **Local MP4 -> Instagram Reels** (via temporary `cloudflared` tunnel), and **Postiz** multi-platform auto-scheduling.
 - **1-Click Upstream Updates**: Pull new features directly from **Models -> Software Updates** (or `./update.sh`) without touching your local database, tokens, or Brand Brain files.
-- **100% Local & Private**: Your database (`data/db.json`), tokens, brand brain files, and videos stay on your machine and are git-ignored.
+- **100% Local & Private**: Your database (`data/db.json`), API tokens, Brand Brain files (`data/brain/*.md`), and videos stay on your machine and are git-ignored.
 
 ## Quick Start
 
@@ -29,37 +29,52 @@ cd asklibz-studio
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
+Open [http://localhost:3000](http://localhost:3000). The **Studio Setup Guide** will walk you through personalizing your studio, picking your AI engine, building your Brand Brain, and linking channels.
 
-1. Go to **Models** to set your **Name**, **Studio Name**, and verify your local CLIs (or add optional API keys).
-2. Go to **Brain & Skills** to customize your voice, niche, and rate card.
-3. Go to **Plugins** to link YouTube, Instagram, TikTok, Gmail, or Telegram. See [docs/CONNECT_SOCIALS.md](docs/CONNECT_SOCIALS.md).
+For detailed API setup (Instagram, TikTok, X, Gmail, Telegram, and Postiz), see [docs/CONNECT_SOCIALS.md](docs/CONNECT_SOCIALS.md).
+
+## Supported AI Engines
+
+Configure globally with 1-click presets or assign a different model per agent in **Models**:
+
+- **$0 Local Subscription CLIs**:
+  - **Claude Pro** (`claude` CLI): `npm install -g @anthropic-ai/claude-code && claude login`
+  - **ChatGPT Plus** (`codex` CLI): `npm install -g @openai/codex && codex login`
+  - **Google Antigravity** (`agy` CLI): `curl -fsSL https://antigravity.google/cli/install.sh | bash && agy`
+- **API Keys & Local Models**:
+  - **OpenRouter** (1 key for Claude, Grok, Gemini, GPT, DeepSeek)
+  - **Grok (xAI)**, **Google Gemini**, **Anthropic**, **OpenAI**, and local **Ollama**
+
+## Keeping Up to Date
+
+Whenever new updates ship to `Ownvero/asklibz-studio`, the app displays an **Update available** badge in the top bar:
+
+- **In-app**: Open **Models -> Software Updates -> Install Update**.
+- **Terminal**: Run `./update.sh`.
+
+Your local `data/db.json`, `data/brain/*.md`, API keys, and rendered videos are git-ignored and untouched during updates.
 
 ## Requirements
 
 - **Required**: Node.js 20+
-- **AI Engine** (pick one):
-  - `claude` CLI (Claude Pro) and/or `codex` CLI (ChatGPT Plus) for $0 extra API usage
-  - Or API keys for Gemini, Anthropic, OpenAI, OpenRouter, or local Ollama (configurable in **Models**)
-- **Optional Local Tools** (for video editing, visual video inspection, and Gmail watching):
-  - `ffmpeg`, `yt-dlp`, `whisper-cpp` (`whisper-cli`), `python3`
-  - On macOS: `brew install ffmpeg yt-dlp whisper-cpp python`
+- **Optional Local Tools** (for video editing, visual video inspection, Gmail watching, and 1-click Instagram Reels upload):
+  - `ffmpeg`, `yt-dlp`, `whisper-cpp` (`whisper-cli`), `python3`, `cloudflared`
+  - On macOS: `brew install ffmpeg yt-dlp whisper-cpp python cloudflared`
 
 ## Optional: Native macOS Desktop App
 
-On macOS, you can compile a lightweight native window wrapper (`/Applications/AskLibz.app`):
+On macOS, compile a lightweight native window wrapper (`/Applications/AskLibz.app`):
 
 ```bash
 chmod +x scripts/build-mac-app.sh
 ./scripts/build-mac-app.sh
 ```
 
-> **Platform Note**: The core web studio runs anywhere Node.js runs. Native Finder pickers (`osascript`), macOS desktop notifications, and the Swift `.app` wrapper are macOS-specific.
+> **Platform Note**: The web studio runs anywhere Node.js runs. Native Finder pickers (`osascript`), macOS desktop notifications, and the Swift `.app` wrapper are macOS-specific.
 
 ## Privacy & Security
 
-- `data/db.json`, `data/brain/*.md`, `data/media/`, and `data/video-jobs/` are all excluded in `.gitignore`.
-- Never commit API keys, OAuth tokens, or personal `data/brain/` files.
+- `data/db.json`, `data/brain/*.md`, `data/media/`, and `data/video-jobs/` are excluded in `.gitignore`.
 - Fresh clones automatically initialize `data/brain/` from the clean starter templates in `data/brain-templates/`.
 
 ## License
