@@ -15,6 +15,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { VideoJob } from "@/lib/types";
+import ProjectExportBar from "./ProjectExportBar";
 
 interface VideoJobCardProps {
   job: VideoJob;
@@ -248,8 +249,7 @@ export default function VideoJobCard({
               onClick={() => handleRevealInFinder(job.outputVideoPath || job.workDir)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-1.5 text-xs font-medium text-primary hover:border-[var(--color-border-emphasized)]"
             >
-              <FolderOpen className="h-3.5 w-3.5" /> Reveal in Finder (for
-              Premiere)
+              <FolderOpen className="h-3.5 w-3.5" /> Reveal in Finder
             </button>
             {job.cardId && onOpenPublish && (
               <button
@@ -260,6 +260,14 @@ export default function VideoJobCard({
               </button>
             )}
           </div>
+          <ProjectExportBar
+            cardId={job.cardId}
+            jobId={job.id}
+            videoPath={job.outputVideoPath}
+            title={job.title}
+            compact
+            onToast={onToast}
+          />
         </div>
       )}
 

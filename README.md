@@ -14,7 +14,7 @@ Run your own research, scripting, autonomous video editing, brand-deal outreach,
   - **Director**: Head orchestrator that routes work and keeps full project continuity.
   - **Scout**: Researches outlier videos and visually inspects reference videos with `yt-dlp`, `ffmpeg`, and `whisper-cli`.
   - **Script**: Drafts hooks and talking-point scripts in your voice. Confirmed scripts save into organized **project folders** (move between folders or projects without overwriting older takes).
-  - **Cutter**: Autonomous video editor (Claude Opus + HyperFrames + FFmpeg + Whisper) with rough-cut playback, revision loop, and Finder reveal for Premiere Pro.
+  - **Cutter**: Autonomous video editor (Claude Opus + HyperFrames + FFmpeg + Whisper) with rough-cut playback, revision loop, and 1-click project file export to **Premiere Pro** (`.xml`), **DaVinci Resolve** (`.fcpxml`), and **Bang On Pro** (`.kdenlive`).
   - **Outreach**: Watches Gmail for brand deals and replies from active contacts, drafts 3 tailored replies from your rate card, pings you via macOS notifications or Telegram, and keeps every incoming email in a persistent **Outreach Inbox**.
   - **Publisher**: Dedicated full-screen **Publish** hub with video preview, 1-click copy, content plan, direct **MP4 -> TikTok Drafts**, 1-click **Local MP4 -> Instagram Reels** (via temporary `cloudflared` tunnel), and **Postiz** multi-platform auto-scheduling.
 - **1-Click Upstream Updates**: Pull new features directly from **Models -> Software Updates** (or `./update.sh`) without touching your local database, tokens, or Brand Brain files.

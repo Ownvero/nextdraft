@@ -34,6 +34,7 @@ import {
   type StudioPersona,
 } from "./AgentAvatar";
 import VideoJobCard from "./VideoJobCard";
+import ProjectExportBar from "./ProjectExportBar";
 import PublishTab from "./PublishTab";
 import ViralLabTab from "./ViralLabTab";
 import ProactivePopup from "./ProactivePopup";
@@ -1996,7 +1997,14 @@ export default function CreatorDashboard() {
                     )}
 
                     {activePreviewPath && (
-                      <div className="mt-auto space-y-2 pt-4">
+                      <div className="mt-auto space-y-2.5 pt-4">
+                        <ProjectExportBar
+                          cardId={activeCard.id}
+                          jobId={projectJob?.id}
+                          videoPath={activePreviewPath}
+                          title={activeCard.title}
+                          onToast={showToast}
+                        />
                         <a
                           href={`/api/media/stream?path=${encodeURIComponent(
                             activePreviewPath
@@ -2011,7 +2019,7 @@ export default function CreatorDashboard() {
                           className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] py-2 text-xs font-medium text-primary hover:border-[var(--color-border-emphasized)]"
                         >
                           <FolderOpen className="h-3.5 w-3.5" /> Reveal in
-                          Finder (for Premiere)
+                          Finder
                         </button>
                       </div>
                     )}

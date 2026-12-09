@@ -54,7 +54,9 @@ function getContentType(filePath: string): string {
   if (ext === ".mp4") return "video/mp4";
   if (ext === ".mov") return "video/quicktime";
   if (ext === ".webm") return "video/webm";
-  if (ext === ".xml") return "application/xml; charset=utf-8";
+  if (ext === ".xml" || ext === ".fcpxml" || ext === ".kdenlive") {
+    return "application/xml; charset=utf-8";
+  }
   if (ext === ".srt") return "text/plain; charset=utf-8";
   return "application/octet-stream";
 }
