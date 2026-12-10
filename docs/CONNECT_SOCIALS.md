@@ -66,7 +66,6 @@ TikTok requires a developer Sandbox app for personal local dashboards.
 
 ## 6. Uploading Videos from the Publish Tab
 
-- **All 3 Platforms via 1 Key (Recommended)**: Connect **Postiz** (cloud or self-hosted) in **Plugins -> Postiz**. Clicking **Upload & Schedule (Postiz)** uploads your local `.mp4` and schedules it to YouTube, Instagram Reels, and TikTok automatically.
 - **Direct to TikTok Drafts**: Add the **Content Posting API** product and `video.upload` scope to your TikTok Sandbox app, reconnect TikTok in **Plugins**, then click **Send MP4 to TikTok Drafts** in **Publish**.
 - **Direct Instagram Reels**: Install `cloudflared` once (`brew install cloudflared`), attach any local `.mp4` in **Publish**, and click **Publish MP4 to Instagram Reels**. The app opens a private temporary HTTPS link for that single video, waits for Instagram to pull and publish the Reel, then closes the tunnel immediately.
 

@@ -28,10 +28,7 @@ interface PublishTabProps {
   onRevealInFinder?: (path: string) => void;
 }
 
-interface PostizStatus {
-  connected: boolean;
-  error?: string;
-  integrations: { id: string; name?: string; providerIdentifier?: string }[];
+interface PublishStatus {
   direct?: {
     tiktok: boolean;
     instagram: boolean;
@@ -66,17 +63,11 @@ export default function PublishTab({
     tomorrow.setMinutes(0, 0, 0);
     return tomorrow.toISOString().slice(0, 16);
   });
-  const [postiz, setPostiz] = useState<PostizStatus>({
-    connected: false,
-    integrations: [],
-  });
-  const [selectedIntegrations, setSelectedIntegrations] = useState<string[]>(
-    []
-  );
+  const [publishStatus, setPublishStatus] = useState<PublishStatus>({});
   const [customVideoPath, setCustomVideoPath] = useState("");
   const [pickingVideo, setPickingVideo] = useState(false);
   const [submittingMode, setSubmittingMode] = useState<
-    null | "local" | "postiz" | "tiktok-draft" | "instagram"
+    null | "local" | "tiktok-draft" | "instagram"
   >(null);
   const [error, setError] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -89,12 +80,7 @@ export default function PublishTab({
   useEffect(() => {
     fetch("/api/publish")
       .then((r) => r.json())
-      .then((d: PostizStatus) => {
-        setPostiz(d);
-        if (d.integrations?.length) {
-          setSelectedIntegrations(d.integrations.map((i) => i.id));
-        }
-      })
+      .then((d: PublishStatus) => setPublishStatus(d))
       .catch(() => {});
   }, []);
 
@@ -169,7 +155,7 @@ export default function PublishTab({
   };
 
   const handlePublish = async (
-    mode: "local" | "postiz" | "tiktok-draft" | "instagram"
+    mode: "local" | "tiktok-draft" | "instagram"
   ) => {
     if (!card || submittingMode) return;
     setSubmittingMode(mode);
@@ -186,18 +172,13 @@ export default function PublishTab({
           publishTitle: title,
           publishCaption: caption,
           mode,
-          postizIntegrationIds: selectedIntegrations,
           videoPath: videoPath || undefined,
         }),
       });
       const json = (await res.json()) as { error?: string; message?: string };
       if (!res.ok) throw new Error(json.error || "Publish failed");
       await onRefresh();
-      const msg =
-        json.message ||
-        (mode === "postiz"
-          ? "Uploaded & scheduled via Postiz"
-          : "Saved to local calendar");
+      const msg = json.message || "Saved to local calendar";
       setSuccessMsg(msg);
       onToast(msg);
     } catch (err) {
@@ -219,20 +200,17 @@ export default function PublishTab({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <h1 className="text-lg font-semibold text-primary">Publish</h1>
-          <Badge
-            label={postiz.connected ? "Auto-Schedule Ready" : "Direct Upload + Plan"}
-            variant={postiz.connected ? "success" : "neutral"}
-          />
-          {postiz.direct?.tiktok && (
+          <Badge label="Direct Upload + Plan" variant="neutral" />
+          {publishStatus.direct?.tiktok && (
             <Badge label="TikTok Linked" variant="success" />
           )}
-          {postiz.direct?.instagram && (
+          {publishStatus.direct?.instagram && (
             <Badge label="Instagram Linked" variant="success" />
           )}
         </div>
-        {!postiz.connected && onOpenPlugins && (
+        {!publishStatus.direct?.tiktok && !publishStatus.direct?.instagram && onOpenPlugins && (
           <Button
-            label="Connect Postiz (All 3 Platforms)"
+            label="Connect Instagram & TikTok"
             variant="secondary"
             size="sm"
             icon={<ShieldCheck className="h-3.5 w-3.5" />}
@@ -411,9 +389,7 @@ export default function PublishTab({
                   <div className="flex flex-wrap items-end justify-between gap-3 pt-1">
                     <div>
                       <label className="mb-1 block text-xs text-secondary">
-                        {postiz.connected
-                          ? "Schedule Date & Time (Postiz)"
-                          : "Target Date (Local Plan Only)"}
+                        Target Date (Local Plan Only)
                       </label>
                       <input
                         type="datetime-local"
@@ -436,26 +412,6 @@ export default function PublishTab({
                         onClick={() => handlePublish("local")}
                         isDisabled={submittingMode !== null}
                       />
-                      {postiz.connected && (
-                        <Button
-                          label={
-                            submittingMode === "postiz"
-                              ? "Uploading..."
-                              : "Upload & Auto-Schedule (Postiz)"
-                          }
-                          variant="primary"
-                          size="sm"
-                          icon={
-                            submittingMode === "postiz" ? (
-                              <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                            ) : (
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                            )
-                          }
-                          onClick={() => handlePublish("postiz")}
-                          isDisabled={submittingMode !== null}
-                        />
-                      )}
                     </div>
                   </div>
                 </div>
@@ -478,7 +434,7 @@ export default function PublishTab({
                       onClick={() => handlePublish("tiktok-draft")}
                       disabled={
                         submittingMode !== null ||
-                        !postiz.direct?.tiktok ||
+                        !publishStatus.direct?.tiktok ||
                         !videoPath
                       }
                       className="inline-flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-1.5 text-xs font-medium text-primary transition hover:border-[var(--color-border-emphasized)] disabled:opacity-40"
@@ -494,7 +450,7 @@ export default function PublishTab({
                       onClick={() => handlePublish("instagram")}
                       disabled={
                         submittingMode !== null ||
-                        !postiz.direct?.instagram ||
+                        !publishStatus.direct?.instagram ||
                         !videoPath
                       }
                       className="inline-flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-1.5 text-xs font-medium text-primary transition hover:border-[var(--color-border-emphasized)] disabled:opacity-40"
@@ -518,7 +474,7 @@ export default function PublishTab({
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-semibold text-primary">
               <Clock className="h-4 w-4 text-primary" />{" "}
-              {postiz.connected ? "Scheduled Queue" : "Content Plan"}
+              Content Plan
             </h2>
             {scheduledCards.length > 0 && (
               <Badge label={String(scheduledCards.length)} variant="neutral" />
@@ -567,9 +523,6 @@ export default function PublishTab({
                         {p === "twitter" ? "X" : p}
                       </span>
                     ))}
-                    {c.postizPostId && (
-                      <Badge label="Postiz" variant="success" />
-                    )}
                   </div>
                 </button>
               ))

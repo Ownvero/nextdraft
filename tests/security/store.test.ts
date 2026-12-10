@@ -54,3 +54,16 @@ describe("database persistence", () => {
     expect(JSON.parse(fs.readFileSync(backupPath(), "utf-8")).cards[0].id).toBe("keep");
   });
 });
+
+describe("Postiz removal", () => {
+  it("drops a stored Postiz URL and API key on the next write", () => {
+    const legacy = JSON.parse(fs.readFileSync(backupPath(), "utf-8"));
+    legacy.settings = { ...legacy.settings, onboardingCompleted: true, postizApiUrl: "https://api.postiz.com", postizApiKey: "FAKE-POSTIZ-KEY-VALUE" };
+    legacy.cards = [{ id: "p1", title: "Old", postizPostId: "123" }];
+    fs.writeFileSync(dbPath(), JSON.stringify(legacy));
+    store.writeDb(store.readDb());
+    const onDisk = fs.readFileSync(dbPath(), "utf-8");
+    expect(onDisk).not.toContain("FAKE-POSTIZ-KEY-VALUE");
+    expect(onDisk).not.toContain("postiz");
+  });
+});

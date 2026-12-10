@@ -96,7 +96,6 @@ export interface ContentCard {
   firstComment?: string;
   commentReplies?: string;
   dmTemplate?: string;
-  postizPostId?: string;
   scheduledFor?: string;
   createdAt: string;
   updatedAt: string;
@@ -272,8 +271,6 @@ export interface SettingsConfig {
   dailyBudgetUsd: number;
   promptCachingEnabled: boolean;
   roleModels: Record<AgentRole, RoleModelConfig>;
-  postizApiUrl: string;
-  postizApiKey: string;
   proactive: ProactiveConfig;
   plugins: ChannelPluginsConfig;
 }

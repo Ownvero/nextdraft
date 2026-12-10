@@ -24,21 +24,6 @@ import {
   YouTubeLogo,
 } from "./SocialIcons";
 import JarvisCommandCore, { type JarvisAgentNode } from "./JarvisCommandCore";
-
-interface PostizChannelSummary {
-  id: string;
-  name: string;
-  handle?: string;
-  analyticsError?: string;
-  newFollowers?: number;
-  views?: number;
-  likes?: number;
-  comments?: number;
-  reach?: number;
-}
-
-const compactNumber = (n: number) =>
-  new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
 import type {
   ContentCard,
   OutreachLead,
@@ -135,24 +120,6 @@ interface AnalyticsPayload {
       likeCount?: number;
       replyCount?: number;
       permalink: string;
-    }[];
-  };
-  postiz?: {
-    configured: boolean;
-    connected: boolean;
-    error?: string;
-    analyticsDays: number;
-    instagram?: PostizChannelSummary;
-    tiktok?: PostizChannelSummary;
-    youtube?: PostizChannelSummary;
-    posts: {
-      id: string;
-      platform: string;
-      content: string;
-      publishDate?: string;
-      state?: string;
-      url?: string;
-      metrics: { label: string; total: number }[];
     }[];
   };
   gmail: {
@@ -397,29 +364,6 @@ export default function HomeDashboard({
     }
   }
 
-  // Posts published through Postiz (Postiz cannot list older account history).
-  for (const p of analytics?.postiz?.posts ?? []) {
-    if (p.platform !== "instagram" && p.platform !== "tiktok") continue;
-    if (p.state && p.state !== "PUBLISHED") continue;
-    const m = (label: string) => p.metrics.find((x) => x.label.toLowerCase().includes(label))?.total;
-    const views = m("view");
-    const likes = m("like");
-    const comments = m("comment");
-    recentPosts.push({
-      id: `pz-${p.id}`,
-      platform: p.platform,
-      title: p.content || "(No caption)",
-      metric1: views !== undefined ? `${views.toLocaleString()} views` : `${(likes ?? 0).toLocaleString()} likes`,
-      metric2:
-        views !== undefined
-          ? `${(likes ?? 0).toLocaleString()} likes`
-          : `${(comments ?? 0).toLocaleString()} comments`,
-      date: formatShortDate(p.publishDate),
-      sortTs: p.publishDate ? new Date(p.publishDate).getTime() : 0,
-      url: p.url,
-    });
-  }
-
   recentPosts.sort((a, b) => b.sortTs - a.sortTs);
   const filteredPosts =
     postFilter === "all"
@@ -442,12 +386,9 @@ export default function HomeDashboard({
   const videosMadeCount =
     analytics?.totals.videosMade ??
     videoJobs.filter((j) => j.status === "completed").length;
-  const pzIg = analytics?.instagram.connected ? undefined : analytics?.postiz?.instagram;
-  const pzTt = analytics?.tiktok.connected ? undefined : analytics?.postiz?.tiktok;
-  const pzDays = analytics?.postiz?.analyticsDays ?? 30;
   const connectedChannelsCount =
-    (analytics?.instagram.connected || pzIg ? 1 : 0) +
-    (analytics?.tiktok.connected || pzTt ? 1 : 0) +
+    (analytics?.instagram.connected ? 1 : 0) +
+    (analytics?.tiktok.connected ? 1 : 0) +
     (analytics?.youtube.connected ? 1 : 0) +
     (twConnected ? 1 : 0);
   const totalChannelsCount = twConnected ? 4 : 3;
@@ -660,8 +601,6 @@ export default function HomeDashboard({
                   <div className="text-[10px] text-secondary">
                     {analytics?.instagram.profile?.username
                       ? `@${analytics.instagram.profile.username}`
-                      : pzIg?.handle
-                      ? `@${pzIg.handle} · via Postiz`
                       : analytics?.instagram.handle
                       ? `@${analytics.instagram.handle.replace(/^@/, "")}`
                       : "Not linked"}
@@ -669,25 +608,10 @@ export default function HomeDashboard({
                 </div>
               </div>
               <Badge
-                label={loading ? "..." : analytics?.instagram.connected || pzIg ? "Live" : "Offline"}
-                variant={analytics?.instagram.connected || pzIg ? "success" : "neutral"}
+                label={loading ? "..." : analytics?.instagram.connected ? "Live" : "Offline"}
+                variant={analytics?.instagram.connected ? "success" : "neutral"}
               />
             </div>
-            {pzIg && !loading ? (
-              <div className="mt-4">
-                <div className="text-2xl font-bold tracking-tight text-primary">
-                  {pzIg.views !== undefined ? compactNumber(pzIg.views) : "-"}
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px] text-secondary">
-                  <span>Views · last {pzDays}d</span>
-                  {pzIg.newFollowers !== undefined ? (
-                    <span className="text-[var(--color-brand)]">
-                      +{pzIg.newFollowers.toLocaleString()} followers
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-            ) : (
             <div className="mt-4">
               <div className="text-2xl font-bold tracking-tight text-primary">
                 {loading
@@ -711,7 +635,6 @@ export default function HomeDashboard({
                 ) : null}
               </div>
             </div>
-            )}
           </div>
 
           {/* 2. TikTok */}
@@ -724,8 +647,6 @@ export default function HomeDashboard({
                   <div className="text-[10px] text-secondary">
                     {analytics?.tiktok.profile?.displayName
                       ? `@${analytics.tiktok.profile.displayName}`
-                      : pzTt?.name
-                      ? `@${pzTt.handle || pzTt.name} · via Postiz`
                       : analytics?.tiktok.handle
                       ? `@${analytics.tiktok.handle.replace(/^@/, "")}`
                       : "Not linked"}
@@ -733,23 +654,10 @@ export default function HomeDashboard({
                 </div>
               </div>
               <Badge
-                label={loading ? "..." : analytics?.tiktok.connected || pzTt ? "Live" : "Offline"}
-                variant={analytics?.tiktok.connected || pzTt ? "success" : "neutral"}
+                label={loading ? "..." : analytics?.tiktok.connected ? "Live" : "Offline"}
+                variant={analytics?.tiktok.connected ? "success" : "neutral"}
               />
             </div>
-            {pzTt && !loading ? (
-              <div className="mt-4">
-                <div className="text-2xl font-bold tracking-tight text-primary">
-                  {pzTt.views !== undefined ? compactNumber(pzTt.views) : "-"}
-                </div>
-                <div className="mt-1 flex items-center justify-between text-[11px] text-secondary">
-                  <span>Recent video views</span>
-                  {pzTt.likes !== undefined ? (
-                    <span className="text-primary">{compactNumber(pzTt.likes)} likes</span>
-                  ) : null}
-                </div>
-              </div>
-            ) : (
             <div className="mt-4">
               <div className="text-2xl font-bold tracking-tight text-primary">
                 {loading
@@ -772,7 +680,6 @@ export default function HomeDashboard({
                 ) : null}
               </div>
             </div>
-            )}
           </div>
 
           {/* 3. YouTube */}

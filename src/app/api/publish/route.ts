@@ -5,7 +5,6 @@ import { readDb, writeDb } from "@/lib/store";
 import { shareFilePublicly } from "@/lib/media-share";
 import { UnsafePathError, resolveSafeFile } from "@/lib/safe-paths";
 import { getValidTikTokAccessToken } from "@/lib/tiktok";
-import { getPostizSnapshot, invalidatePostizCache, postizApiBase } from "@/lib/postiz";
 import type { Platform } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -35,39 +34,6 @@ async function publishLocalVideoToInstagramReel(
   } finally {
     share.close();
   }
-}
-
-async function uploadLocalVideoToPostiz(
-  baseUrl: string,
-  apiKey: string,
-  videoPath: string
-): Promise<{ id: string; path: string }> {
-  const bytes = fs.readFileSync(videoPath);
-  const filename = path.basename(videoPath) || "video.mp4";
-  const form = new FormData();
-  form.append("file", new Blob([bytes], { type: "video/mp4" }), filename);
-
-  const res = await fetch(`${baseUrl}/upload`, {
-    method: "POST",
-    headers: { Authorization: apiKey },
-    body: form,
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Postiz video upload failed (${res.status}): ${errText}`);
-  }
-
-  const json = (await res.json()) as {
-    id?: string;
-    path?: string;
-    url?: string;
-  };
-  const mediaPath = json.path || json.url;
-  if (!json.id || !mediaPath) {
-    throw new Error("Postiz upload succeeded but returned no media id/path.");
-  }
-  return { id: String(json.id), path: String(mediaPath) };
 }
 
 async function uploadLocalVideoToTikTokDrafts(
@@ -300,20 +266,7 @@ export async function GET() {
     youtube: Boolean(plugins.youtube.handle || plugins.youtube.channelUrl),
   };
 
-  // Shared, cached Postiz snapshot (the public API is heavily rate limited).
-  const snapshot = await getPostizSnapshot();
   return NextResponse.json({
-    connected: snapshot.connected,
-    error: snapshot.error,
-    integrations: snapshot.channels
-      .filter((c) => !c.disabled)
-      .map((c) => ({
-        id: c.id,
-        name: c.handle ? `${c.name} (@${c.handle})` : c.name,
-        providerIdentifier: c.identifier,
-        platform: c.platform,
-        picture: c.picture,
-      })),
     direct,
   });
 }
@@ -326,8 +279,7 @@ export async function POST(req: NextRequest) {
       scheduledFor: string;
       publishTitle: string;
       publishCaption: string;
-      mode: "local" | "postiz" | "tiktok-draft" | "instagram";
-      postizIntegrationIds?: string[];
+      mode: "local" | "tiktok-draft" | "instagram";
       videoPath?: string;
       publicVideoUrl?: string;
     };
@@ -365,79 +317,9 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    let postizPostId: string | undefined;
     let detailMessage: string | undefined;
 
-    if (body.mode === "postiz") {
-      const { postizApiUrl, postizApiKey } = db.settings;
-      if (!postizApiUrl || !postizApiKey) {
-        return NextResponse.json(
-          { error: "Configure Postiz API URL & Key in Plugins first." },
-          { status: 400 }
-        );
-      }
-
-      const base = postizApiBase(postizApiUrl);
-      const mediaItems: { id: string; path: string }[] = [];
-
-      if (resolvedVideoPath && fs.existsSync(resolvedVideoPath)) {
-        const uploaded = await uploadLocalVideoToPostiz(
-          base,
-          postizApiKey,
-          resolvedVideoPath
-        );
-        mediaItems.push(uploaded);
-      }
-
-      const targetIds = body.postizIntegrationIds || [];
-      if (targetIds.length === 0) {
-        return NextResponse.json(
-          {
-            error:
-              "No Postiz channels connected yet. Connect YouTube, Instagram, or TikTok inside your Postiz dashboard first.",
-          },
-          { status: 400 }
-        );
-      }
-
-      const postRes = await fetch(`${base}/posts`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: postizApiKey,
-        },
-        body: JSON.stringify({
-          type: "schedule",
-          date: body.scheduledFor,
-          shortLink: false,
-          tags: [],
-          posts: targetIds.map((integrationId) => ({
-            integration: { id: integrationId },
-            value: [
-              {
-                content: `${body.publishTitle}\n\n${body.publishCaption}`.trim(),
-                image: mediaItems,
-              },
-            ],
-          })),
-        }),
-      });
-
-      if (!postRes.ok) {
-        const errText = await postRes.text();
-        return NextResponse.json(
-          { error: `Postiz publish failed (${postRes.status}): ${errText}` },
-          { status: 502 }
-        );
-      }
-      const postData = await postRes.json();
-      postizPostId = String(postData?.id || postData?.[0]?.postId || "scheduled");
-      invalidatePostizCache();
-      detailMessage =
-        mediaItems.length > 0
-          ? "Uploaded MP4 and scheduled via Postiz"
-          : "Scheduled text post via Postiz";
-    } else if (body.mode === "tiktok-draft") {
+    if (body.mode === "tiktok-draft") {
       if (!resolvedVideoPath || !fs.existsSync(resolvedVideoPath)) {
         return NextResponse.json(
           {
@@ -483,7 +365,6 @@ export async function POST(req: NextRequest) {
         resolvedVideoPath && resolvedVideoPath !== card.footagePath
           ? resolvedVideoPath
           : db.cards[idx].renderedVideoPath,
-      postizPostId: postizPostId || db.cards[idx].postizPostId,
       stage: "scheduled",
       updatedAt: new Date().toISOString(),
     };
@@ -492,7 +373,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       card: db.cards[idx],
       mode: body.mode,
-      postizPostId,
       message: detailMessage,
     });
   } catch (err) {

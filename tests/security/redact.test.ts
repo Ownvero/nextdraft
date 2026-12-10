@@ -12,8 +12,6 @@ function settings(): SettingsConfig {
     dailyBudgetUsd: 1,
     promptCachingEnabled: true,
     roleModels: {} as SettingsConfig["roleModels"],
-    postizApiUrl: "https://api.postiz.com",
-    postizApiKey: SECRET,
     proactive: {
       enabled: false, gmailAddress: "a@example.com", gmailAppPassword: SECRET,
       pollIntervalMin: 5, macNotifications: false, telegramBotToken: SECRET, telegramChatId: "1",
@@ -40,7 +38,7 @@ describe("credential redaction", () => {
 
   it("keeps non-secret fields and marks set secrets", () => {
     const r = redactSettings(settings());
-    expect(r.postizApiUrl).toBe("https://api.postiz.com");
+    expect(r.profile.studioName).toBe("Nextdraft");
     expect(isMasked(r.apiKeys.openai)).toBe(true);
     expect(r.apiKeys.openai.endsWith("CRET")).toBe(true);
   });

@@ -10,7 +10,6 @@ import {
 import { fetchFreshYouTubeResearch } from "./youtube-research";
 import { fetchLiveInstagramData } from "./instagram";
 import { fetchLiveTikTokData } from "./tiktok";
-import { describePostizForAgents, getPostizSnapshot } from "./postiz";
 import {
   extractVideoUrlsFromText,
   inspectVideoUrl,
@@ -145,8 +144,6 @@ async function buildLiveSocialContext(userPrompt: string): Promise<string> {
     }
   }
 
-  const postizSection = describePostizForAgents(await getPostizSnapshot());
-  if (postizSection) sections.push(postizSection);
 
   if (sections.length === 0) return "";
   return (

@@ -15,7 +15,6 @@ const USER_SECRETS: Path[] = [
   ["apiKeys", "anthropic"],
   ["apiKeys", "openai"],
   ["apiKeys", "gemini"],
-  ["postizApiKey"],
   ["proactive", "gmailAppPassword"],
   ["proactive", "telegramBotToken"],
   ["plugins", "youtube", "apiKey"],

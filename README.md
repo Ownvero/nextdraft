@@ -40,7 +40,7 @@
 | **Script** | Drafts hooks and talking-point scripts in your voice. Confirmed scripts save into project folders without overwriting older takes. |
 | **Cutter** | Autonomous video editor (Claude Opus + HyperFrames + FFmpeg + Whisper) with rough-cut playback, a revision loop and 1-click export to Premiere Pro, DaVinci Resolve and Bang On Pro. |
 | **Outreach** | Watches Gmail for brand deals, drafts 3 tailored replies from your rate card, pings you on macOS or Telegram, and keeps a persistent **Outreach Inbox**. |
-| **Publisher** | Full-screen **Publish** hub: video preview, content plan, **MP4 → TikTok Drafts**, **local MP4 → Instagram Reels** (via a temporary `cloudflared` tunnel) and **Postiz** multi-platform scheduling. |
+| **Publisher** | Full-screen **Publish** hub: video preview, content plan, **MP4 → TikTok Drafts**, **local MP4 → Instagram Reels** (via a temporary `cloudflared` tunnel). |
 
 **Also included**
 
@@ -62,7 +62,7 @@ npm run dev
 
 `npm run dev` prints a private **sign-in link** (`http://localhost:3000/?nd_token=…`). Open it once; your browser keeps a session cookie and the token is removed from the address bar. Run `npm run signin` to print the link again. **Nextdraft.app signs in automatically.** The **Studio Setup Guide** walks you through your profile, AI engine, Brand Brain and channels.
 
-For API setup (Instagram, TikTok, X, Gmail, Telegram and Postiz), see [docs/CONNECT_SOCIALS.md](docs/CONNECT_SOCIALS.md).
+For API setup (Instagram, TikTok, X, Gmail and Telegram), see [docs/CONNECT_SOCIALS.md](docs/CONNECT_SOCIALS.md).
 
 ## Supported AI Engines
 
@@ -135,8 +135,6 @@ Nextdraft is the new name for AskLibz Studio. Your data carries over automatical
 ## Known Limitations
 
 - Credentials are stored in `data/db.json` with owner-only permissions, not yet in the macOS Keychain.
-- TikTok follower counts are not available through Postiz; Instagram "followers" from Postiz are new followers gained in the period, not the total.
-- Postiz's public API is rate limited (as low as 30 requests per hour); analytics are cached.
 - Instagram Reels publishing from a local file requires `cloudflared`.
 
 ## License

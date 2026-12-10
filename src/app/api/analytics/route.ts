@@ -4,7 +4,6 @@ import { fetchLiveInstagramData, type InstagramSyncResult } from "@/lib/instagra
 import { fetchLiveTikTokData, type TikTokSyncResult } from "@/lib/tiktok";
 import { fetchLiveYouTubeData, type YouTubeSyncResult } from "@/lib/youtube";
 import { fetchLiveTwitterData, type TwitterSyncResult } from "@/lib/twitter";
-import { getPostizSnapshot, metricValue, primaryChannel } from "@/lib/postiz";
 
 export const runtime = "nodejs";
 
@@ -43,28 +42,6 @@ export async function GET(req: NextRequest) {
     ]);
     socialCache = { at: now, instagram, tiktok, youtube, twitter };
   }
-
-  // Postiz runs on its own longer cache (strict API rate limit).
-  const postiz = await getPostizSnapshot({ force: forceRefresh });
-  const pzInstagram = primaryChannel(postiz, "instagram");
-  const pzTiktok = primaryChannel(postiz, "tiktok");
-  const pzYoutube = primaryChannel(postiz, "youtube");
-  const channelSummary = (c: typeof pzInstagram) =>
-    c
-      ? {
-          id: c.id,
-          name: c.name,
-          handle: c.handle,
-          picture: c.picture,
-          metrics: c.metrics,
-          analyticsError: c.analyticsError,
-          newFollowers: metricValue(c, "Follower Count", "Followers"),
-          views: metricValue(c, "Views", "Video Views"),
-          likes: metricValue(c, "Likes", "Recent Likes"),
-          comments: metricValue(c, "Comments", "Recent Comments"),
-          reach: metricValue(c, "Reach"),
-        }
-      : undefined;
 
   const completedVideoJobs = (db.videoJobs || []).filter(
     (j) => j.status === "completed" && Boolean(j.outputVideoPath)
@@ -129,17 +106,6 @@ export async function GET(req: NextRequest) {
     },
     youtube,
     twitter,
-    postiz: {
-      configured: postiz.configured,
-      connected: postiz.connected,
-      error: postiz.error,
-      analyticsDays: postiz.analyticsDays,
-      fetchedAt: postiz.fetchedAt,
-      instagram: channelSummary(pzInstagram),
-      tiktok: channelSummary(pzTiktok),
-      youtube: channelSummary(pzYoutube),
-      posts: postiz.posts,
-    },
     gmail: {
       connected: Boolean(
         db.settings.proactive.gmailAddress &&

@@ -59,8 +59,6 @@ const DEFAULT_SETTINGS: SettingsConfig = {
     outreach: { provider: "claude-cli", model: "sonnet" },
     editor: { provider: "claude-cli", model: "opus" },
   },
-  postizApiUrl: "",
-  postizApiKey: "",
   proactive: {
     enabled: false,
     gmailAddress: "",
@@ -138,6 +136,18 @@ function normalizeDb(parsed: Partial<DatabaseState>): DatabaseState {
         profile: { ...parsed.settings!.profile!, studioName: DEFAULT_SETTINGS.profile!.studioName },
       },
     };
+  }
+  // Postiz was removed: drop its stored URL/API key so the key is not kept on disk.
+  if (parsed.settings) {
+    const legacy = parsed.settings as Partial<SettingsConfig> & { postizApiUrl?: unknown; postizApiKey?: unknown };
+    delete legacy.postizApiUrl;
+    delete legacy.postizApiKey;
+  }
+  if (parsed.cards) {
+    parsed.cards = parsed.cards.map((c) => {
+      const { postizPostId: _drop, ...rest } = c as typeof c & { postizPostId?: string };
+      return rest;
+    });
   }
   return {
     cards: parsed.cards ?? [],

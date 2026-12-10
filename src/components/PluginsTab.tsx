@@ -4,7 +4,6 @@ import React, { useState } from "react";
 import {
   Bell,
   CheckCircle2,
-  Plug,
   RefreshCw,
   Sparkles,
 } from "lucide-react";
@@ -34,8 +33,7 @@ type PluginKey =
   | "youtube"
   | "tiktok"
   | "twitter"
-  | "telegram"
-  | "postiz";
+  | "telegram";
 
 export default function PluginsTab({
   settings,
@@ -199,7 +197,6 @@ export default function PluginsTab({
   const tgConnected = Boolean(
     draft.proactive.telegramBotToken && draft.proactive.telegramChatId
   );
-  const postizConnected = Boolean(draft.postizApiUrl && draft.postizApiKey);
 
   const cards: {
     id: PluginKey;
@@ -262,14 +259,6 @@ export default function PluginsTab({
       badge: tgConnected ? "Active" : "Optional",
       icon: <TelegramLogo size={28} />,
       accent: "border-[var(--color-border)] bg-[var(--color-background-muted)]",
-    },
-    {
-      id: "postiz",
-      name: "Postiz",
-      connected: postizConnected,
-      badge: postizConnected ? "Connected" : "Optional",
-      icon: <Plug className="h-5 w-5 text-[var(--color-text-success)]" />,
-      accent: "border-emerald-400/30 bg-emerald-500/10",
     },
   ];
 
@@ -1051,52 +1040,6 @@ export default function PluginsTab({
           </div>
         )}
 
-        {expanded === "postiz" && (
-          <div className="space-y-4">
-            <h2 className="text-sm font-semibold text-primary">
-              Postiz
-            </h2>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs text-secondary">
-                  Postiz API URL
-                </label>
-                <input
-                  value={draft.postizApiUrl}
-                  onChange={(e) =>
-                    setDraft({ ...draft, postizApiUrl: e.target.value })
-                  }
-                  placeholder="https://api.postiz.com (or http://localhost:5000)"
-                  className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-2 text-xs text-primary outline-none focus:border-[var(--color-border-emphasized)]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-xs text-secondary">
-                  Postiz API Key
-                </label>
-                <input
-                  type="password"
-                  value={draft.postizApiKey}
-                  onChange={(e) =>
-                    setDraft({ ...draft, postizApiKey: e.target.value })
-                  }
-                  placeholder="Paste Postiz API key..."
-                  className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-2 text-xs text-primary outline-none focus:border-[var(--color-border-emphasized)]"
-                />
-              </div>
-            </div>
-            <div className="flex justify-end">
-              <button
-                type="button"
-                onClick={() => saveDraft(draft)}
-                disabled={saving}
-                className="hud-cta rounded-xl px-5 py-2 text-xs font-semibold"
-              >
-                {saving ? "Saving..." : "Save Postiz Plugin"}
-              </button>
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );
