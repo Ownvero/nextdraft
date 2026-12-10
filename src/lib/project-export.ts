@@ -436,41 +436,117 @@ interface DiscoveredCutterTimeline {
   words: TimedWord[];
 }
 
+interface ColorTags {
+  colorSpace: string;
+  colorTransfer: string;
+  colorPrimaries: string;
+  colorRange: string;
+}
+
+async function probeColorTags(filePath: string): Promise<ColorTags> {
+  const fallback: ColorTags = {
+    colorSpace: "bt709",
+    colorTransfer: "bt709",
+    colorPrimaries: "bt709",
+    colorRange: "tv",
+  };
+  try {
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=color_range,color_space,color_transfer,color_primaries",
+        "-of",
+        "json",
+        filePath,
+      ],
+      { env: EXEC_ENV, timeout: 10_000 }
+    );
+    const parsed = JSON.parse(stdout) as {
+      streams?: {
+        color_range?: string;
+        color_space?: string;
+        color_transfer?: string;
+        color_primaries?: string;
+      }[];
+    };
+    const s = parsed.streams?.[0];
+    if (!s) return fallback;
+    return {
+      colorSpace:
+        s.color_space && s.color_space !== "unknown" ? s.color_space : "bt709",
+      colorTransfer:
+        s.color_transfer && s.color_transfer !== "unknown"
+          ? s.color_transfer
+          : "bt709",
+      colorPrimaries:
+        s.color_primaries && s.color_primaries !== "unknown"
+          ? s.color_primaries
+          : "bt709",
+      colorRange:
+        s.color_range && s.color_range !== "unknown" ? s.color_range : "tv",
+    };
+  } catch {
+    return fallback;
+  }
+}
+
 async function prepareSelfContainedOverlay(
   workDir: string,
-  overlayPath: string
+  overlayPath: string,
+  referenceVideoPath?: string
 ): Promise<string> {
   const workSub = path.join(workDir, "work");
   const fcPath = path.join(workSub, "final.fc");
   const cutPath = path.join(workSub, "cut.mov");
   const maskPath = path.join(workSub, "mask.png");
 
-  if (
-    !fs.existsSync(fcPath) ||
-    !fs.existsSync(cutPath) ||
-    !fs.existsSync(maskPath)
-  ) {
-    return overlayPath;
-  }
+  const targetColor = referenceVideoPath
+    ? await probeColorTags(referenceVideoPath)
+    : {
+        colorSpace: "bt709",
+        colorTransfer: "bt709",
+        colorPrimaries: "bt709",
+        colorRange: "tv",
+      };
+
+  const colorArgs = [
+    "-colorspace",
+    targetColor.colorSpace,
+    "-color_primaries",
+    targetColor.colorPrimaries,
+    "-color_trc",
+    targetColor.colorTransfer,
+    "-color_range",
+    targetColor.colorRange,
+  ];
 
   let fc = "";
-  try {
-    fc = fs.readFileSync(fcPath, "utf-8");
-  } catch {
-    return overlayPath;
+  if (fs.existsSync(fcPath)) {
+    try {
+      fc = fs.readFileSync(fcPath, "utf-8");
+    } catch {}
   }
 
-  if (!fc.includes("alphamerge")) return overlayPath;
+  const hasInset =
+    fc.includes("alphamerge") &&
+    fs.existsSync(cutPath) &&
+    fs.existsSync(maskPath);
+  const scaleMatch = hasInset
+    ? fc.match(/scale=(\d+):(\d+),format=rgba\[ins\]/)
+    : null;
+  const ovMatch = hasInset
+    ? fc.match(/\[insm\]overlay=(\d+):(\d+):enable='([^']+)'/)
+    : null;
 
-  const scaleMatch = fc.match(/scale=(\d+):(\d+),format=rgba\[ins\]/);
-  const ovMatch = fc.match(
-    /\[insm\]overlay=(\d+):(\d+):enable='([^']+)'/
+  const cachedPath = path.join(
+    workSub,
+    `overlay_nle_${targetColor.colorTransfer.replace(/[^a-z0-9]/gi, "")}.mov`
   );
-  if (!scaleMatch || !ovMatch) return overlayPath;
-
-  const [, w, h] = scaleMatch;
-  const [, x, y, enableExpr] = ovMatch;
-  const cachedPath = path.join(workSub, "overlay_nle.mov");
 
   try {
     if (
@@ -482,6 +558,44 @@ async function prepareSelfContainedOverlay(
     }
   } catch {}
 
+  // Case 1: Composite PiP inset into overlay + match color space tags
+  if (scaleMatch && ovMatch) {
+    const [, w, h] = scaleMatch;
+    const [, x, y, enableExpr] = ovMatch;
+    try {
+      await execFileAsync(
+        "ffmpeg",
+        [
+          "-y",
+          "-i",
+          overlayPath,
+          "-i",
+          cutPath,
+          "-i",
+          maskPath,
+          "-filter_complex",
+          `[1:v]scale=${w}:${h},format=rgba[ins];[ins][2:v]alphamerge[insm];[0:v]format=rgba[ov];[ov][insm]overlay=${x}:${y}:enable='${enableExpr}':format=auto`,
+          "-c:v",
+          "prores_ks",
+          "-profile:v",
+          "4444",
+          "-pix_fmt",
+          "yuva444p10le",
+          ...colorArgs,
+          "-an",
+          cachedPath,
+        ],
+        { env: EXEC_ENV, timeout: 120_000 }
+      );
+      if (fs.existsSync(cachedPath) && fs.statSync(cachedPath).size > 100_000) {
+        return cachedPath;
+      }
+    } catch {
+      // Fall back below
+    }
+  }
+
+  // Case 2: No PiP inset, but overlay lacks matching color tags (prevents grey white-cards on HDR HLG footage)
   try {
     await execFileAsync(
       "ffmpeg",
@@ -489,29 +603,18 @@ async function prepareSelfContainedOverlay(
         "-y",
         "-i",
         overlayPath,
-        "-i",
-        cutPath,
-        "-i",
-        maskPath,
-        "-filter_complex",
-        `[1:v]scale=${w}:${h},format=rgba[ins];[ins][2:v]alphamerge[insm];[0:v]format=rgba[ov];[ov][insm]overlay=${x}:${y}:enable='${enableExpr}':format=auto`,
         "-c:v",
-        "prores_ks",
-        "-profile:v",
-        "4444",
-        "-pix_fmt",
-        "yuva444p10le",
+        "copy",
+        ...colorArgs,
         "-an",
         cachedPath,
       ],
-      { env: EXEC_ENV, timeout: 120_000 }
+      { env: EXEC_ENV, timeout: 30_000 }
     );
     if (fs.existsSync(cachedPath) && fs.statSync(cachedPath).size > 100_000) {
       return cachedPath;
     }
-  } catch {
-    // Fall back to original overlay.mov if FFmpeg fails
-  }
+  } catch {}
 
   return overlayPath;
 }
@@ -737,7 +840,11 @@ async function discoverCutterTimeline(params: {
   for (const ovPath of overlayCandidates) {
     if (!fs.existsSync(ovPath)) continue;
     try {
-      const resolvedOv = await prepareSelfContainedOverlay(workDir, ovPath);
+      const resolvedOv = await prepareSelfContainedOverlay(
+        workDir,
+        ovPath,
+        result.rawVideoPath || footagePaths[0]
+      );
       const meta = await probeVideo(resolvedOv);
       if (meta.width > 0 && meta.duration > 0.1) {
         result.overlays.push({
