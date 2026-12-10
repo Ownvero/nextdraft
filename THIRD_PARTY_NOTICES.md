@@ -28,7 +28,7 @@ Regenerate this list and `sbom.cdx.json` (CycloneDX) with `npm run sbom` after d
 | nanoid | 3.3.20 | MIT | ai/nanoid |
 | next | 15.5.29 | MIT | vercel/next.js |
 | picocolors | 1.1.1 | ISC | alexeyraspopov/picocolors |
-| postcss | 8.4.31 | MIT | postcss/postcss |
+| postcss | 8.5.34 | MIT | postcss/postcss |
 | react | 19.3.1 | MIT | https://github.com/react/react |
 | react-dom | 19.3.1 | MIT | https://github.com/react/react |
 | scheduler | 0.28.0 | MIT | https://github.com/react/react |
