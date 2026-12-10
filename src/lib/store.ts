@@ -119,97 +119,122 @@ function ensureDirs() {
   }
 }
 
-export function readDb(): DatabaseState {
-  ensureDirs();
-  if (!fs.existsSync(DB_PATH)) {
-    // Auto-restore from permanent Mac backup if repo was re-cloned or moved
-    if (fs.existsSync(BACKUP_DB_PATH)) {
-      try {
-        fs.copyFileSync(BACKUP_DB_PATH, DB_PATH);
-      } catch {
-        // Fall through to seed
-      }
-    }
-  }
-  if (!fs.existsSync(DB_PATH)) {
-    const seed = createSeedState();
-    writeDb(seed);
-    return seed;
-  }
-  try {
-    const raw = fs.readFileSync(DB_PATH, "utf-8");
-    const parsed = JSON.parse(raw) as Partial<DatabaseState>;
-    return {
-      cards: parsed.cards ?? [],
-      leads: parsed.leads ?? [],
-      messages: parsed.messages ?? [],
-      costLogs: parsed.costLogs ?? [],
-      videoJobs: parsed.videoJobs ?? [],
-      alerts: parsed.alerts ?? [],
-      seenEmailIds: parsed.seenEmailIds ?? [],
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...(parsed.settings ?? {}),
-        profile: {
-          ...DEFAULT_SETTINGS.profile,
-          ...(parsed.settings?.profile ?? {}),
+function normalizeDb(parsed: Partial<DatabaseState>): DatabaseState {
+  return {
+    cards: parsed.cards ?? [],
+    leads: parsed.leads ?? [],
+    messages: parsed.messages ?? [],
+    costLogs: parsed.costLogs ?? [],
+    videoJobs: parsed.videoJobs ?? [],
+    alerts: parsed.alerts ?? [],
+    seenEmailIds: parsed.seenEmailIds ?? [],
+    settings: {
+      ...DEFAULT_SETTINGS,
+      ...(parsed.settings ?? {}),
+      profile: {
+        ...DEFAULT_SETTINGS.profile,
+        ...(parsed.settings?.profile ?? {}),
+      },
+      apiKeys: {
+        ...DEFAULT_SETTINGS.apiKeys,
+        ...(parsed.settings?.apiKeys ?? {}),
+      },
+      roleModels: {
+        ...DEFAULT_SETTINGS.roleModels,
+        ...(parsed.settings?.roleModels ?? {}),
+      },
+      proactive: {
+        ...DEFAULT_SETTINGS.proactive,
+        ...(parsed.settings?.proactive ?? {}),
+      },
+      plugins: {
+        youtube: {
+          ...DEFAULT_SETTINGS.plugins.youtube,
+          ...(parsed.settings?.plugins?.youtube ?? {}),
         },
-        apiKeys: {
-          ...DEFAULT_SETTINGS.apiKeys,
-          ...(parsed.settings?.apiKeys ?? {}),
+        instagram: {
+          ...DEFAULT_SETTINGS.plugins.instagram,
+          ...(parsed.settings?.plugins?.instagram ?? {}),
         },
-        roleModels: {
-          ...DEFAULT_SETTINGS.roleModels,
-          ...(parsed.settings?.roleModels ?? {}),
+        tiktok: {
+          ...DEFAULT_SETTINGS.plugins.tiktok,
+          ...(parsed.settings?.plugins?.tiktok ?? {}),
         },
-        proactive: {
-          ...DEFAULT_SETTINGS.proactive,
-          ...(parsed.settings?.proactive ?? {}),
-        },
-        plugins: {
-          youtube: {
-            ...DEFAULT_SETTINGS.plugins.youtube,
-            ...(parsed.settings?.plugins?.youtube ?? {}),
-          },
-          instagram: {
-            ...DEFAULT_SETTINGS.plugins.instagram,
-            ...(parsed.settings?.plugins?.instagram ?? {}),
-          },
-          tiktok: {
-            ...DEFAULT_SETTINGS.plugins.tiktok,
-            ...(parsed.settings?.plugins?.tiktok ?? {}),
-          },
-          twitter: {
-            ...DEFAULT_SETTINGS.plugins.twitter!,
-            ...(parsed.settings?.plugins?.twitter ?? {}),
-          },
-        },
-        customAgents: {
-          ...(parsed.settings?.customAgents ?? {}),
+        twitter: {
+          ...DEFAULT_SETTINGS.plugins.twitter!,
+          ...(parsed.settings?.plugins?.twitter ?? {}),
         },
       },
-    };
+      customAgents: {
+        ...(parsed.settings?.customAgents ?? {}),
+      },
+    },
+  };
+}
+
+function tryReadJsonDb(filePath: string): DatabaseState | null {
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    const raw = fs.readFileSync(filePath, "utf-8");
+    const parsed = JSON.parse(raw) as Partial<DatabaseState>;
+    if (!parsed || typeof parsed !== "object") return null;
+    return normalizeDb(parsed);
   } catch {
-    const seed = createSeedState();
-    writeDb(seed);
-    return seed;
+    return null;
   }
 }
 
-export function writeDb(state: DatabaseState): void {
+export function readDb(): DatabaseState {
+  ensureDirs();
+  if (!fs.existsSync(DB_PATH)) {
+    // Auto-restore from permanent local backup if repo was re-cloned or moved
+    const restored = tryReadJsonDb(BACKUP_DB_PATH);
+    if (restored) {
+      writeDb(restored, { skipBackup: true });
+      return restored;
+    }
+    const seed = createSeedState();
+    writeDb(seed, { skipBackup: true });
+    return seed;
+  }
+
+  const loaded = tryReadJsonDb(DB_PATH);
+  if (loaded) return loaded;
+
+  // Preserve corrupted DB file and recover from backup without wiping the backup
+  try {
+    fs.copyFileSync(DB_PATH, `${DB_PATH}.corrupt.${Date.now()}.json`);
+  } catch {}
+
+  const recovered = tryReadJsonDb(BACKUP_DB_PATH);
+  if (recovered) {
+    writeDb(recovered, { skipBackup: true });
+    return recovered;
+  }
+
+  return createSeedState();
+}
+
+export function writeDb(
+  state: DatabaseState,
+  opts?: { skipBackup?: boolean }
+): void {
   ensureDirs();
   const payload = JSON.stringify(state, null, 2);
-  const tmpPath = `${DB_PATH}.tmp`;
-  fs.writeFileSync(tmpPath, payload, "utf-8");
+  const nonce = `${process.pid}.${crypto.randomBytes(4).toString("hex")}`;
+  const tmpPath = `${DB_PATH}.${nonce}.tmp`;
+  fs.writeFileSync(tmpPath, payload, { encoding: "utf-8", mode: 0o600 });
   fs.renameSync(tmpPath, DB_PATH);
 
-  // Keep a permanent local backup outside the repo so re-cloning never wipes links/chats
+  if (opts?.skipBackup) return;
+
+  // Keep a local backup outside the repo so re-cloning never wipes links/chats
   try {
     if (!fs.existsSync(BACKUP_DIR)) {
-      fs.mkdirSync(BACKUP_DIR, { recursive: true });
+      fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
     }
-    const backupTmp = `${BACKUP_DB_PATH}.tmp`;
-    fs.writeFileSync(backupTmp, payload, "utf-8");
+    const backupTmp = `${BACKUP_DB_PATH}.${nonce}.tmp`;
+    fs.writeFileSync(backupTmp, payload, { encoding: "utf-8", mode: 0o600 });
     fs.renameSync(backupTmp, BACKUP_DB_PATH);
   } catch {
     // Non-fatal

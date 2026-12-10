@@ -84,6 +84,7 @@ chmod +x scripts/build-mac-app.sh
 
 - Binds strictly to `127.0.0.1` (localhost only, not exposed to your Wi-Fi/LAN) and enforces same-origin / localhost host checks on `/api/*` routes via [src/middleware.ts](src/middleware.ts).
 - `data/db.json`, `data/brain/*.md`, `data/media/`, and `data/video-jobs/` are excluded in `.gitignore`.
+- A local recovery copy of `db.json` (mode `0600`) is saved at `~/Library/Application Support/AskLibz/db.backup.json` (macOS) or `~/.asklibz-studio/db.backup.json` (Linux/Windows) so re-cloning doesn't wipe your data; delete that folder too if you ever want a full uninstall.
 - Fresh clones automatically initialize `data/brain/` from the clean starter templates in `data/brain-templates/`.
 
 ## License
