@@ -1,5 +1,13 @@
 # NextDraft final release report
 
+## 1.0.0 source release approval — 10 December 2026
+
+**GO for the 1.0.0 source release.** The exact versioned product snapshot tested on Apple M4, macOS 27.2.1, is `20c017c89a139e74432a5452f052b0890624c88b`. This evidence update changes documentation only. The [GitHub release](https://github.com/Ownvero/nextdraft/releases/tag/v1.0.0) carries the versioned source archives and the SHA-256 manifest. The previous source prerelease remains available.
+
+The versioned checkout passed `npm run typecheck`, `npm test` (78 of 78), `NEXT_TELEMETRY_DISABLED=1 npm run build`, both npm audits and the tracked-source secret scan. The 1.0.0 native bundle compiled, passed metadata checks and automatically signed into the isolated studio. The prior product verification below covers shutdown, restart, wrong-server refusal, updater rollback, a live Codex edit and revision, and native Bang On Pro handoff. The product code is unchanged from that verified snapshot.
+
+Claude Code authenticated and reached Anthropic through the native application. The account's weekly usage allowance had been reached, preventing a completed live Claude revision. The failed attempt preserved the previous render and the original footage checksums. The owner authorised source publication with the live Claude result pending. No Developer ID identity was available for this run. This is a source distribution.
+
 ## Interactive macOS verification follow-up — 10 December 2026
 
 **NO-GO for `v1.0.0`.** The public [`v1.0.0-rc.1` source prerelease](https://github.com/Ownvero/nextdraft/releases/tag/v1.0.0-rc.1) is preserved. The exact prerelease source at `0ddc9cbb46d8738cde0cf8d03de5b50a9c89c58c` was rechecked. Its GitHub tarball matched the published SHA-256 `5c5bb38a7dd39902ceab7460a74ea78d5c939bc03f1278b896a070aa6da4573d`. The current tested product commit is `8f4eb5e90db9575b437dd1cf4e6e314e734e41eb` on `main`, tree `d6d5abaf46f78816e830b6ecd6f6dd98336d17d1`. The internal source archive of that checkout has SHA-256 `3c71059e7855f98fc50f7d982e6007c6e8dc47ea9b6278721431776d0b319319`.
