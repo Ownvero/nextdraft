@@ -18,9 +18,18 @@ const BACKUP_DIR = path.join(
   os.homedir(),
   "Library",
   "Application Support",
-  "AskLibz"
+  "Nextdraft"
 );
 const BACKUP_DB_PATH = path.join(BACKUP_DIR, "db.backup.json");
+// Pre-rebrand (AskLibz) backup location, read only as a fallback.
+const LEGACY_BACKUP_DB_PATH = path.join(
+  os.homedir(),
+  "Library",
+  "Application Support",
+  "AskLibz",
+  "db.backup.json"
+);
+const LEGACY_STUDIO_NAMES = new Set(["AskLibz", "AskLibz Studio"]);
 const BRAIN_DIR = path.join(DATA_DIR, "brain");
 const BRAIN_TEMPLATES_DIR = path.join(DATA_DIR, "brain-templates");
 const PERSONAS_DIR = path.join(DATA_DIR, "personas");
@@ -30,8 +39,8 @@ const DEFAULT_SETTINGS: SettingsConfig = {
   onboardingCompleted: false,
   profile: {
     creatorName: "Creator",
-    studioName: "AskLibz Studio",
-    initials: "AL",
+    studioName: "Nextdraft",
+    initials: "ND",
   },
   apiKeys: {
     openrouter: "",
@@ -120,6 +129,16 @@ function ensureDirs() {
 }
 
 function normalizeDb(parsed: Partial<DatabaseState>): DatabaseState {
+  const legacyName = parsed.settings?.profile?.studioName;
+  if (legacyName && LEGACY_STUDIO_NAMES.has(legacyName)) {
+    parsed = {
+      ...parsed,
+      settings: {
+        ...parsed.settings!,
+        profile: { ...parsed.settings!.profile!, studioName: DEFAULT_SETTINGS.profile!.studioName },
+      },
+    };
+  }
   return {
     cards: parsed.cards ?? [],
     leads: parsed.leads ?? [],
@@ -188,7 +207,8 @@ export function readDb(): DatabaseState {
   ensureDirs();
   if (!fs.existsSync(DB_PATH)) {
     // Auto-restore from permanent local backup if repo was re-cloned or moved
-    const restored = tryReadJsonDb(BACKUP_DB_PATH);
+    const restored =
+      tryReadJsonDb(BACKUP_DB_PATH) ?? tryReadJsonDb(LEGACY_BACKUP_DB_PATH);
     if (restored) {
       writeDb(restored, { skipBackup: true });
       return restored;
@@ -206,7 +226,8 @@ export function readDb(): DatabaseState {
     fs.copyFileSync(DB_PATH, `${DB_PATH}.corrupt.${Date.now()}.json`);
   } catch {}
 
-  const recovered = tryReadJsonDb(BACKUP_DB_PATH);
+  const recovered =
+    tryReadJsonDb(BACKUP_DB_PATH) ?? tryReadJsonDb(LEGACY_BACKUP_DB_PATH);
   if (recovered) {
     writeDb(recovered, { skipBackup: true });
     return recovered;

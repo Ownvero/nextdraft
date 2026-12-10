@@ -912,7 +912,7 @@ async function quickWhisperSnippet(videoPath: string): Promise<string> {
 
   const tmpWav = path.join(
     os.tmpdir(),
-    `asklibz-title-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.wav`
+    `nextdraft-title-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.wav`
   );
 
   try {

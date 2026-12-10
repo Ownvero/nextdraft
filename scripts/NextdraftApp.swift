@@ -5,13 +5,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     var window: NSWindow!
     var webView: WKWebView!
     private let appRoot: String = {
-        if let envRoot = ProcessInfo.processInfo.environment["ASKLIBZ_ROOT"], !envRoot.isEmpty {
-            return envRoot
+        for key in ["NEXTDRAFT_ROOT", "ASKLIBZ_ROOT"] {
+            if let envRoot = ProcessInfo.processInfo.environment[key], !envRoot.isEmpty {
+                return envRoot
+            }
         }
         if let plistRoot = Bundle.main.infoDictionary?["StudioRepoPath"] as? String, !plistRoot.isEmpty {
             return plistRoot
         }
-        return "\(NSHomeDirectory())/asklibz-studio"
+        return "\(NSHomeDirectory())/nextdraft"
     }()
     private let studioURL = URL(string: "http://localhost:3000")!
     private var serverProcess: Process?
@@ -19,7 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // earlier attempt can't overwrite the current screen.
     private var startupAttempt = 0
     private var serverReady = false
-    private var logPath: String { "\(appRoot)/asklibz-server.log" }
+    private var logPath: String { "\(appRoot)/nextdraft-server.log" }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -55,14 +57,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         // App menu
         let appMenuItem = NSMenuItem()
-        let appMenu = NSMenu(title: "AskLibz")
-        appMenu.addItem(withTitle: "About AskLibz", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        let appMenu = NSMenu(title: "Nextdraft")
+        appMenu.addItem(withTitle: "About Nextdraft", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(NSMenuItem.separator())
-        appMenu.addItem(withTitle: "Hide AskLibz", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: "Hide Nextdraft", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         let hideOthers = appMenu.addItem(withTitle: "Hide Others", action: #selector(NSApplication.hideOtherApplications(_:)), keyEquivalent: "h")
         hideOthers.keyEquivalentModifierMask = [.command, .option]
         appMenu.addItem(NSMenuItem.separator())
-        appMenu.addItem(withTitle: "Quit AskLibz", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: "Quit Nextdraft", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenuItem.submenu = appMenu
         mainMenu.addItem(appMenuItem)
 
@@ -116,7 +118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             backing: .buffered,
             defer: false
         )
-        window.title = "AskLibz Studio"
+        window.title = "Nextdraft"
         window.appearance = NSAppearance(named: .darkAqua)
         window.backgroundColor = NSColor(calibratedRed: 0.016, green: 0.043, blue: 0.067, alpha: 1.0)
         window.titlebarAppearsTransparent = true
@@ -140,15 +142,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         <html>
         <head><meta charset="utf-8"><style>
           body { margin:0; height:100vh; display:flex; align-items:center; justify-content:center;
-                 background:#040b11; color:#e6f4f9; font-family:-apple-system,sans-serif; }
+                 background:#0B1728; color:#EAF4F6; font-family:-apple-system,sans-serif; }
           .box { text-align:center; }
-          .badge { width:64px; height:64px; margin:0 auto 16px; border-radius:16px; display:flex;
-                   align-items:center; justify-content:center; font-weight:900; font-size:24px;
-                   color:#facc15; background:linear-gradient(135deg,#0e347a,#1d5bd6);
-                   box-shadow:0 0 28px rgba(250,204,21,0.28); }
-          .sub { color:#67e8f9; font-size:13px; opacity:0.85; margin-top:6px; }
+          .badge { width:64px; height:64px; margin:0 auto 18px; display:block; }
+          .sub { color:#50D6D6; font-size:13px; opacity:0.85; margin-top:6px; }
         </style></head>
-        <body><div class="box"><div class="badge">AL</div><div>Starting AskLibz Studio...</div><div class="sub">Connecting local agents &amp; live socials</div></div></body>
+        <body><div class="box"><svg class="badge" viewBox="10.986 15.507 60.171 60.171"><path fill="#1BA1A8" d="M41.072 45.593 L19.741 66.923 L28.499 75.678 L53.648 75.678 L71.157 58.169 L71.157 33.020 L49.826 54.351 Z"/><path fill="#50D6D6" d="M28.499 15.507 L10.986 33.020 L10.986 58.169 L32.317 36.838 L41.072 45.593 L62.402 24.267 L53.648 15.507 Z"/></svg><div>Starting Nextdraft...</div><div class="sub">Connecting local agents &amp; live socials</div></div></body>
         </html>
         """
         webView.loadHTMLString(bootHTML, baseURL: nil)
@@ -191,8 +190,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     private func startServer(attempt: Int) {
         guard FileManager.default.fileExists(atPath: "\(appRoot)/package.json") else {
             showStartupError(
-                title: "AskLibz Studio source folder is missing",
-                detail: "No package.json found in:\n\(appRoot)\n\nThe project folder was moved or deleted. Restore it there, or launch with ASKLIBZ_ROOT set to its new location."
+                title: "Nextdraft source folder is missing",
+                detail: "No package.json found in:\n\(appRoot)\n\nThe project folder was moved or deleted. Restore it there, or launch with NEXTDRAFT_ROOT set to its new location."
             )
             return
         }
@@ -210,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             DispatchQueue.main.async {
                 guard let self = self, attempt == self.startupAttempt, !self.serverReady else { return }
                 self.showStartupError(
-                    title: "AskLibz Studio server stopped (exit code \(p.terminationStatus))",
+                    title: "Nextdraft server stopped (exit code \(p.terminationStatus))",
                     detail: self.logTail()
                 )
             }
@@ -218,7 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         do {
             try proc.run()
         } catch {
-            showStartupError(title: "Couldn't start the AskLibz Studio server", detail: error.localizedDescription)
+            showStartupError(title: "Couldn't start the Nextdraft server", detail: error.localizedDescription)
             return
         }
         serverProcess = proc
@@ -231,7 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         guard attempt == startupAttempt, !serverReady else { return }
         if attemptsLeft <= 0 {
             showStartupError(
-                title: "AskLibz Studio didn't start within a minute",
+                title: "Nextdraft didn't start within a minute",
                 detail: logTail()
             )
             return
@@ -270,19 +269,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         <html>
         <head><meta charset="utf-8"><style>
           body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
-                 background:#040b11; color:#e6f4f9; font-family:-apple-system,sans-serif; }
+                 background:#0B1728; color:#EAF4F6; font-family:-apple-system,sans-serif; }
           .box { max-width:760px; width:90%; }
           h1 { font-size:18px; color:#fca5a5; margin:0 0 12px; }
-          pre { background:#0b1620; border:1px solid #1e3a4a; border-radius:8px; padding:12px;
+          pre { background:#0F1F33; border:1px solid #1E3550; border-radius:8px; padding:12px;
                 font-size:12px; white-space:pre-wrap; word-break:break-word; max-height:50vh; overflow:auto; }
           a.btn { display:inline-block; margin-top:14px; padding:8px 16px; border-radius:8px;
-                  background:#1d5bd6; color:#fff; text-decoration:none; font-weight:600; }
-          .hint { color:#67e8f9; font-size:12px; opacity:0.85; margin-top:10px; }
+                  background:#50D6D6; color:#0B1728; text-decoration:none; font-weight:600; }
+          .hint { color:#50D6D6; font-size:12px; opacity:0.85; margin-top:10px; }
         </style></head>
         <body><div class="box">
           <h1>\(esc(title))</h1>
           <pre>\(esc(detail))</pre>
-          <a class="btn" href="asklibz://retry">Retry</a>
+          <a class="btn" href="nextdraft://retry">Retry</a>
           <div class="hint">Full log: \(esc(logPath)) &middot; Cmd+R also retries</div>
         </div></body>
         </html>
@@ -292,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     // Retry button on the error page
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if navigationAction.request.url?.scheme == "asklibz" {
+        if navigationAction.request.url?.scheme == "nextdraft" {
             decisionHandler(.cancel)
             ensureServerAndLoad()
             return
@@ -304,11 +303,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let nsError = error as NSError
         if nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled { return }
-        // Policy-cancelled navigations (our asklibz:// retry, downloads) are not failures.
+        // Policy-cancelled navigations (our nextdraft:// retry, downloads) are not failures.
         if nsError.domain == "WebKitErrorDomain" && (nsError.code == 102 || nsError.code == 101) { return }
         serverReady = false
         showStartupError(
-            title: "Couldn't load AskLibz Studio",
+            title: "Couldn't load Nextdraft",
             detail: "\(error.localizedDescription)\n\n--- server log ---\n\(logTail())"
         )
     }
@@ -367,7 +366,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     // Support JS alert() / confirm() if ever used
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
         let alert = NSAlert()
-        alert.messageText = "AskLibz"
+        alert.messageText = "Nextdraft"
         alert.informativeText = message
         alert.runModal()
         completionHandler()
@@ -375,7 +374,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
         let alert = NSAlert()
-        alert.messageText = "AskLibz"
+        alert.messageText = "Nextdraft"
         alert.informativeText = message
         alert.addButton(withTitle: "OK")
         alert.addButton(withTitle: "Cancel")

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "Updating AskLibz Studio from Ownvero/asklibz-studio..."
+echo "Updating Nextdraft from Ownvero/nextdraft..."
 echo "(Your local data/db.json, data/brain/*.md, and videos are untouched.)"
 
-git pull --ff-only https://github.com/Ownvero/asklibz-studio.git main
+git pull --ff-only https://github.com/Ownvero/nextdraft.git main
 npm install
 
 echo ""
-echo "Update complete. Restart 'npm run dev' (or relaunch AskLibz.app) to use the latest version."
+echo "Update complete. Restart 'npm run dev' (or relaunch Nextdraft.app) to use the latest version."

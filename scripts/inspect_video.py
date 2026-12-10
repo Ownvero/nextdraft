@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Lightweight Visual + Audio + Transcript Video Inspector for AskLibz Studio.
+Lightweight Visual + Audio + Transcript Video Inspector for Nextdraft.
 Extracts:
   1. hook_0_6s.jpg   (3x2 crisp visual grid of the first 6 seconds)
   2. story_beats.jpg (3x3 crisp visual grid across the full video)
@@ -88,7 +88,7 @@ def probe_video(video_path):
 
 def build_contact_sheet(video_path, timestamps, cols, rows, out_jpg):
     """Extract exact frames at given timestamps and tile them into one compact JPEG."""
-    tmp_dir = tempfile.mkdtemp(prefix="asklibz-frames-")
+    tmp_dir = tempfile.mkdtemp(prefix="nextdraft-frames-")
     try:
         extracted = []
         for idx, ts in enumerate(timestamps):
@@ -263,7 +263,7 @@ def inspect(source):
             return cached
 
     os.makedirs(out_dir, exist_ok=True)
-    tmp_dir = tempfile.mkdtemp(prefix="asklibz-inspect-")
+    tmp_dir = tempfile.mkdtemp(prefix="nextdraft-inspect-")
     try:
         is_local = os.path.exists(source)
         meta = {}

@@ -86,7 +86,7 @@ export default function JarvisCommandCore({
         }}
       >
         <div className="flex items-center gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0e347a] to-[#1d5bd6] text-sm font-black tracking-tight text-[#facc15] shadow-sm">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#0B1728] to-[#1BA1A8] text-sm font-black tracking-tight text-[#50D6D6] shadow-sm">
             {initials.slice(0, 3).toUpperCase()}
           </div>
           <div>

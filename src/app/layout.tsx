@@ -4,12 +4,12 @@ import "@astryxdesign/core/astryx.css";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AskLibz Studio",
+  title: "Nextdraft",
   description:
-    "AskLibz personal multi-agent studio for YouTube, Instagram, and TikTok.",
+    "Nextdraft personal multi-agent studio for YouTube, Instagram, and TikTok.",
   icons: {
-    icon: "/asklibz-icon.png",
-    apple: "/asklibz-icon.png",
+    icon: [{ url: "/nextdraft-icon.svg", type: "image/svg+xml" }, { url: "/nextdraft-icon.png" }],
+    apple: "/nextdraft-icon.png",
   },
 };
 

@@ -6,7 +6,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const execFileAsync = promisify(execFile);
-const UPSTREAM_REPO = "Ownvero/asklibz-studio";
+const UPSTREAM_REPO = "Ownvero/nextdraft";
 const UPSTREAM_URL = `https://github.com/${UPSTREAM_REPO}.git`;
 
 async function git(args: string[]): Promise<string> {
@@ -38,7 +38,7 @@ export async function GET() {
       {
         headers: {
           Accept: "application/vnd.github+json",
-          "User-Agent": "AskLibz-Studio-Updater",
+          "User-Agent": "Nextdraft-Updater",
         },
         cache: "no-store",
         signal: AbortSignal.timeout(8000),

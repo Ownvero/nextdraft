@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds a native macOS desktop app (/Applications/AskLibz.app) pointed at this repo.
+# Builds a native macOS desktop app (/Applications/Nextdraft.app) pointed at this repo.
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 if [[ -n "${1:-}" ]]; then
   APP_BUNDLE="$1"
 elif [[ -w "/Applications" ]]; then
-  APP_BUNDLE="/Applications/AskLibz.app"
+  APP_BUNDLE="/Applications/Nextdraft.app"
 else
   mkdir -p "$HOME/Applications"
-  APP_BUNDLE="$HOME/Applications/AskLibz.app"
+  APP_BUNDLE="$HOME/Applications/Nextdraft.app"
 fi
 
-BIN_PATH="$APP_BUNDLE/Contents/MacOS/AskLibz"
+BIN_PATH="$APP_BUNDLE/Contents/MacOS/Nextdraft"
 PLIST_PATH="$APP_BUNDLE/Contents/Info.plist"
 ICON_SRC="$REPO_DIR/scripts/AppIcon.icns"
 
@@ -22,14 +22,14 @@ if [[ "$(uname)" != "Darwin" ]]; then
 fi
 
 if ! command -v swiftc >/dev/null 2>&1; then
-  echo "Xcode Command Line Tools (swiftc) are required to build AskLibz.app. Run: xcode-select --install"
+  echo "Xcode Command Line Tools (swiftc) are required to build Nextdraft.app. Run: xcode-select --install"
   exit 1
 fi
 
 mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 
 echo "Compiling native Swift macOS app..."
-swiftc -O -framework Cocoa -framework WebKit "$REPO_DIR/scripts/AskLibzApp.swift" -o "$BIN_PATH"
+swiftc -O -framework Cocoa -framework WebKit "$REPO_DIR/scripts/NextdraftApp.swift" -o "$BIN_PATH"
 
 if [[ -f "$ICON_SRC" ]]; then
   cp "$ICON_SRC" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
@@ -43,17 +43,17 @@ cat > "$PLIST_PATH" <<EOF
   <key>CFBundleDevelopmentRegion</key>
   <string>en</string>
   <key>CFBundleDisplayName</key>
-  <string>AskLibz</string>
+  <string>Nextdraft</string>
   <key>CFBundleExecutable</key>
-  <string>AskLibz</string>
+  <string>Nextdraft</string>
   <key>CFBundleIconFile</key>
   <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
-  <string>com.asklibz.studio</string>
+  <string>com.nextdraft.app</string>
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>AskLibz</string>
+  <string>Nextdraft</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>

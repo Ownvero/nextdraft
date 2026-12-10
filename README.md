@@ -1,10 +1,17 @@
-# AskLibz Studio
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="public/nextdraft-logo-dark.svg">
+    <img src="public/nextdraft-logo-light.svg" alt="Nextdraft" width="360">
+  </picture>
+</p>
+
+# Nextdraft
 
 A local-first, multi-agent creator studio for **YouTube, Instagram, TikTok, and X (Twitter)**.
 
 Run your own research, scripting, autonomous video editing, brand-deal outreach, and publishing team locally on your machine using **Claude Pro** (`claude` CLI), **ChatGPT Plus** (`codex` CLI), or **Google Antigravity** (`agy` CLI) at **$0 extra API cost**, or plug in API keys (**OpenRouter**, **Grok / xAI**, **Gemini**, **Anthropic**, **OpenAI**, or local **Ollama**).
 
-![AskLibz Studio Dashboard](docs/dashboard-light.png)
+![Nextdraft Dashboard](docs/dashboard-light.png)
 
 ## What's Inside
 
@@ -23,8 +30,8 @@ Run your own research, scripting, autonomous video editing, brand-deal outreach,
 ## Quick Start
 
 ```bash
-git clone https://github.com/Ownvero/asklibz-studio.git
-cd asklibz-studio
+git clone https://github.com/Ownvero/nextdraft.git
+cd nextdraft
 ./setup.sh
 npm run dev
 ```
@@ -55,7 +62,7 @@ Open any project's **Video** tab (or any Cutter edit in chat) to export editable
 
 ## Keeping Up to Date
 
-Whenever new updates ship to `Ownvero/asklibz-studio`, the app displays an **Update available** badge in the top bar:
+Whenever new updates ship to `Ownvero/nextdraft`, the app displays an **Update available** badge in the top bar:
 
 - **In-app**: Open **Models -> Software Updates -> Install Update**.
 - **Terminal**: Run `./update.sh`.
@@ -71,7 +78,7 @@ Your local `data/db.json`, `data/brain/*.md`, API keys, and rendered videos are 
 
 ## Native macOS Desktop App
 
-On macOS (with Xcode Command Line Tools installed), `./setup.sh` automatically compiles and installs **AskLibz.app** into `/Applications/` (or `~/Applications/`), so you can launch it straight from Spotlight or your Dock without keeping a browser tab open.
+On macOS (with Xcode Command Line Tools installed), `./setup.sh` automatically compiles and installs **Nextdraft.app** into `/Applications/` (or `~/Applications/`), so you can launch it straight from Spotlight or your Dock without keeping a browser tab open.
 
 You can also rebuild it anytime with:
 
@@ -86,7 +93,7 @@ chmod +x scripts/build-mac-app.sh
 
 - Binds strictly to `127.0.0.1` (localhost only, not exposed to your Wi-Fi/LAN) and enforces same-origin / localhost host checks on `/api/*` routes via [src/middleware.ts](src/middleware.ts).
 - `data/db.json`, `data/brain/*.md`, `data/media/`, and `data/video-jobs/` are excluded in `.gitignore`.
-- A local recovery copy of `db.json` (mode `0600`) is saved at `~/Library/Application Support/AskLibz/db.backup.json` (macOS) or `~/.asklibz-studio/db.backup.json` (Linux/Windows) so re-cloning doesn't wipe your data; delete that folder too if you ever want a full uninstall.
+- A local recovery copy of `db.json` (mode `0600`) is saved at `~/Library/Application Support/Nextdraft/db.backup.json` (macOS) or `~/.nextdraft/db.backup.json` (Linux/Windows) so re-cloning doesn't wipe your data; delete that folder too if you ever want a full uninstall.
 - Fresh clones automatically initialize `data/brain/` from the clean starter templates in `data/brain-templates/`.
 
 ## License

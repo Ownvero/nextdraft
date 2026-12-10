@@ -26,7 +26,7 @@ function renderStatusHtml(
             color:#fff; background:${accent}; margin-bottom:14px; }
     h1 { margin:0 0 8px; font-size:20px; font-weight:700; }
     p { margin:0 0 20px; font-size:14px; color:#526071; line-height:1.5; }
-    .btn { display:inline-block; padding:10px 18px; border-radius:10px; background:#111827; color:#fff;
+    .btn { display:inline-block; padding:10px 18px; border-radius:10px; background:#0B1728; color:#fff;
            text-decoration:none; font-size:13px; font-weight:600; cursor:pointer; border:none; }
   </style>
 </head>

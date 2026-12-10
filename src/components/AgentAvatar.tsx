@@ -175,7 +175,7 @@ export function DirectorOrbitalAvatar({
         <path
           d="M 60 108 A 48 48 0 0 1 16 79"
           fill="none"
-          stroke="#facc15"
+          stroke="#50D6D6"
           strokeWidth="2.8"
           strokeLinecap="round"
           opacity="0.7"

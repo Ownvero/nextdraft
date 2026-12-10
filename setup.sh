@@ -2,7 +2,7 @@
 set -euo pipefail
 
 echo ""
-echo "AskLibz Studio Setup"
+echo "Nextdraft Setup"
 echo "===================="
 
 # 1. Check Node.js
@@ -47,15 +47,15 @@ check_bin "whisper-cli" "whisper-cpp (local transcription)" "brew install whispe
 check_bin "python3" "Python 3 (Gmail watcher & video inspector)" "brew install python"
 check_bin "cloudflared" "cloudflared (1-click local MP4 -> Instagram Reels)" "brew install cloudflared"
 
-# 5. On macOS, automatically build the native desktop app (AskLibz.app) if Swift is available
+# 5. On macOS, automatically build the native desktop app (Nextdraft.app) if Swift is available
 if [[ "$(uname)" == "Darwin" ]] && command -v swiftc >/dev/null 2>&1 && [[ -f "scripts/build-mac-app.sh" ]]; then
   echo ""
-  echo "Building native macOS desktop app (AskLibz.app)..."
+  echo "Building native macOS desktop app (Nextdraft.app)..."
   chmod +x scripts/build-mac-app.sh
   if ./scripts/build-mac-app.sh; then
-    echo "[ok] Installed AskLibz.app (launch from Applications or Spotlight)"
+    echo "[ok] Installed Nextdraft.app (launch from Applications or Spotlight)"
   else
-    echo "[--] Skipped AskLibz.app build (you can still run 'npm run dev' in your browser)"
+    echo "[--] Skipped Nextdraft.app build (you can still run 'npm run dev' in your browser)"
   fi
 fi
 
@@ -64,7 +64,7 @@ echo "Setup complete."
 echo "Start the studio with:  npm run dev"
 echo "Then open:              http://localhost:3000"
 if [[ "$(uname)" == "Darwin" ]]; then
-  echo "Or launch the Mac app:  open -a AskLibz"
+  echo "Or launch the Mac app:  open -a Nextdraft"
 fi
 echo ""
 echo "First-time steps:"

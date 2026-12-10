@@ -345,7 +345,7 @@ async function callOpenAiCompatible(
   };
   if (provider === "openrouter") {
     headers["HTTP-Referer"] = "http://localhost:3000";
-    headers["X-Title"] = "AskLibz Studio";
+    headers["X-Title"] = "Nextdraft";
   }
 
   const res = await fetch(url, {

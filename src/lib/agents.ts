@@ -157,21 +157,21 @@ export interface ActiveChatTurn {
 }
 
 const g = globalThis as unknown as {
-  __asklibzActiveChats?: Record<string, ActiveChatTurn>;
+  __nextdraftActiveChats?: Record<string, ActiveChatTurn>;
 };
-if (!g.__asklibzActiveChats) {
-  g.__asklibzActiveChats = {};
+if (!g.__nextdraftActiveChats) {
+  g.__nextdraftActiveChats = {};
 }
 
 export function getActiveChats(): Record<string, ActiveChatTurn> {
   // Clean up any stale entries older than 5 minutes
   const cutoff = Date.now() - 5 * 60 * 1000;
-  for (const [k, v] of Object.entries(g.__asklibzActiveChats!)) {
+  for (const [k, v] of Object.entries(g.__nextdraftActiveChats!)) {
     if (new Date(v.startedAt).getTime() < cutoff) {
-      delete g.__asklibzActiveChats![k];
+      delete g.__nextdraftActiveChats![k];
     }
   }
-  return { ...g.__asklibzActiveChats! };
+  return { ...g.__nextdraftActiveChats! };
 }
 
 export async function runAgentTurn(
@@ -200,7 +200,7 @@ export async function runAgentTurn(
 
   const routedTo = detectTargetRole(userPrompt, explicitRole);
   const trackingKey = activeCardId || "__global__";
-  g.__asklibzActiveChats![trackingKey] = {
+  g.__nextdraftActiveChats![trackingKey] = {
     cardId: trackingKey,
     role: routedTo,
     startedAt: new Date().toISOString(),
@@ -369,6 +369,6 @@ export async function runAgentTurn(
       createdLeadId,
     };
   } finally {
-    delete g.__asklibzActiveChats![trackingKey];
+    delete g.__nextdraftActiveChats![trackingKey];
   }
 }

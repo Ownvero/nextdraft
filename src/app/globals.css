@@ -34,19 +34,22 @@
   color-scheme: light;
 }
 
-/* Astryx Brand Theme Overrides (AskLibz Royal Blue & Clean Neutral Accents) */
+/* Astryx theme overrides: Nextdraft brand (navy #0B1728, teal #50D6D6, deep teal #1BA1A8) */
 @layer astryx-theme {
   :root {
-    --color-accent: light-dark(#111827, #ffffff);
-    --color-on-accent: light-dark(#ffffff, #09090b);
-    --color-background-body: light-dark(#f3f5f8, #111113);
-    --color-background-surface: light-dark(#ffffff, #1b1b1f);
-    --color-background-card: light-dark(#ffffff, #1b1b1f);
-    --color-background-muted: light-dark(#eaedf2, #232329);
-    --color-border: light-dark(rgba(15, 23, 42, 0.09), rgba(255, 255, 255, 0.09));
-    --color-border-emphasized: light-dark(rgba(15, 23, 42, 0.2), rgba(255, 255, 255, 0.22));
-    --color-text-primary: light-dark(#0f172a, #f4f4f5);
-    --color-text-secondary: light-dark(#526071, #a1a1aa);
+    --color-brand: light-dark(#1BA1A8, #50D6D6);
+    --color-brand-strong: light-dark(#156C73, #A5EBEB);
+    --color-brand-soft: light-dark(rgba(27, 161, 168, 0.1), rgba(80, 214, 214, 0.12));
+    --color-accent: light-dark(#0B1728, #50D6D6);
+    --color-on-accent: light-dark(#ffffff, #0B1728);
+    --color-background-body: light-dark(#F2F6F8, #08111E);
+    --color-background-surface: light-dark(#ffffff, #0F1C2E);
+    --color-background-card: light-dark(#ffffff, #0F1C2E);
+    --color-background-muted: light-dark(#E7EEF2, #172739);
+    --color-border: light-dark(rgba(11, 23, 40, 0.09), rgba(234, 242, 245, 0.08));
+    --color-border-emphasized: light-dark(rgba(11, 23, 40, 0.2), rgba(80, 214, 214, 0.28));
+    --color-text-primary: light-dark(#0B1728, #EAF2F5);
+    --color-text-secondary: light-dark(#4D6072, #93A4B5);
   }
 }
 
@@ -78,7 +81,7 @@ body {
 
 .hud-grid {
   background-image: radial-gradient(
-    light-dark(rgba(15, 23, 42, 0.06), rgba(255, 255, 255, 0.05)) 1px,
+    light-dark(rgba(11, 23, 40, 0.06), rgba(80, 214, 214, 0.06)) 1px,
     transparent 1px
   );
   background-size: 20px 20px;
@@ -168,9 +171,13 @@ body {
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb {
-  background: light-dark(rgba(15, 23, 42, 0.16), rgba(255, 255, 255, 0.16));
+  background: light-dark(rgba(11, 23, 40, 0.16), rgba(234, 242, 245, 0.16));
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: light-dark(rgba(15, 23, 42, 0.3), rgba(255, 255, 255, 0.3));
+  background: light-dark(rgba(11, 23, 40, 0.3), rgba(234, 242, 245, 0.3));
+}
+
+::selection {
+  background: light-dark(rgba(27, 161, 168, 0.22), rgba(80, 214, 214, 0.3));
 }

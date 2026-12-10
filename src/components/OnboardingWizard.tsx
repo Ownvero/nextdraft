@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Copy, RefreshCw, X } from "lucide-react";
 import { Badge, Button } from "@astryxdesign/core";
+import { BrandMark } from "./BrandLogo";
 import {
   GmailLogo,
   InstagramLogo,
@@ -276,9 +277,7 @@ export default function OnboardingWizard({
         {/* Top Bar */}
         <div className="flex items-center justify-between border-b border-[var(--color-border)] px-6 py-4">
           <div className="flex items-center gap-3">
-            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-[#0e347a] to-[#1d5bd6] text-xs font-black text-[#facc15]">
-              {(initials || "CS").slice(0, 3).toUpperCase()}
-            </span>
+            <BrandMark className="h-8 w-8" />
             <div>
               <h1 className="text-sm font-semibold text-primary">
                 Studio Setup Guide

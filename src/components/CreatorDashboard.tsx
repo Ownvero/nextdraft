@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { BrandLogo, BrandMark } from "./BrandLogo";
 import {
   Bell,
   Brain,
@@ -371,7 +372,7 @@ export default function CreatorDashboard() {
   useEffect(() => {
     const saved =
       typeof window !== "undefined"
-        ? (window.localStorage.getItem("asklibz-theme") as "light" | "dark" | null)
+        ? ((window.localStorage.getItem("nextdraft-theme") || window.localStorage.getItem("asklibz-theme")) as "light" | "dark" | null)
         : null;
     const initial = saved || "light";
     setThemeMode(initial);
@@ -383,7 +384,7 @@ export default function CreatorDashboard() {
     setThemeMode(next);
     document.documentElement.setAttribute("data-theme", next);
     try {
-      window.localStorage.setItem("asklibz-theme", next);
+      window.localStorage.setItem("nextdraft-theme", next);
     } catch {}
   };
 
@@ -1015,7 +1016,7 @@ export default function CreatorDashboard() {
   if (!data || !settingsDraft) {
     return (
       <div className="flex h-screen items-center justify-center bg-[var(--color-background-body)] text-primary">
-        <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> Loading AskLibz...
+        <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> Loading Nextdraft...
       </div>
     );
   }
@@ -1159,12 +1160,17 @@ export default function CreatorDashboard() {
             onClick={() => setView("home")}
             className="flex shrink-0 items-center gap-2.5"
           >
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-yellow-300/40 bg-gradient-to-br from-[#0e347a] to-[#1d5bd6] text-[11px] font-black tracking-tight text-[#facc15] shadow-[0_0_12px_rgba(250,204,21,0.28)]">
-              {(data.settings.profile?.initials || "AL").slice(0, 3).toUpperCase()}
-            </span>
-            <span className="text-[15px] font-semibold tracking-tight text-primary">
-              {data.settings.profile?.studioName || "AskLibz"}
-            </span>
+            {!data.settings.profile?.studioName ||
+            data.settings.profile.studioName === "Nextdraft" ? (
+              <BrandLogo className="h-[22px] w-auto text-primary" />
+            ) : (
+              <>
+                <BrandMark className="h-6 w-6" />
+                <span className="text-[15px] font-semibold tracking-tight text-primary">
+                  {data.settings.profile.studioName}
+                </span>
+              </>
+            )}
           </button>
 
           <span className="text-zinc-600">/</span>
@@ -1415,7 +1421,7 @@ export default function CreatorDashboard() {
               profile={
                 data.settings.profile || {
                   creatorName: "Creator",
-                  studioName: "AskLibz Studio",
+                  studioName: "Nextdraft",
                   initials: "AL",
                 }
               }
@@ -2455,7 +2461,7 @@ export default function CreatorDashboard() {
                             ...settingsDraft,
                             profile: {
                               creatorName: e.target.value,
-                              studioName: settingsDraft.profile?.studioName || "AskLibz Studio",
+                              studioName: settingsDraft.profile?.studioName || "Nextdraft",
                               initials: settingsDraft.profile?.initials || "AL",
                             },
                           })
@@ -2496,7 +2502,7 @@ export default function CreatorDashboard() {
                             ...settingsDraft,
                             profile: {
                               creatorName: settingsDraft.profile?.creatorName || "Creator",
-                              studioName: settingsDraft.profile?.studioName || "AskLibz Studio",
+                              studioName: settingsDraft.profile?.studioName || "Nextdraft",
                               initials: e.target.value.toUpperCase(),
                             },
                           })
@@ -2749,7 +2755,7 @@ export default function CreatorDashboard() {
                       <div className="mt-0.5 text-xs text-secondary">
                         {updateInfo?.localSha
                           ? `Installed: ${updateInfo.localSha}`
-                          : "Ownvero/asklibz-studio"}
+                          : "Ownvero/nextdraft"}
                         {updateInfo && !updateInfo.upToDate && updateInfo.remoteSha
                           ? ` -> New: ${updateInfo.remoteSha}${
                               updateInfo.latestMessage

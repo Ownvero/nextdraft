@@ -164,7 +164,7 @@ export default function PluginsTab({
         });
         return;
       }
-      // Open TikTok OAuth in the system browser (avoids trapping AskLibz's WKWebView on TikTok's For You page)
+      // Open TikTok OAuth in the system browser (avoids trapping Nextdraft's WKWebView on TikTok's For You page)
       window.open(json.url, "_blank", "noopener,noreferrer");
       setTtLive({
         connected: false,
