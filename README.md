@@ -51,7 +51,7 @@
 
 ## Quick Start
 
-`1.0.0-rc.1` is a source release candidate. The browser studio has been verified locally on Linux. The updated macOS wrapper still needs a targeted native build and launch check.
+Use the versioned source archive for a reproducible installation. The browser studio and native wrapper are built from the same checkout.
 
 Use **Node.js 24 LTS** with its bundled npm. The locked dependencies support Node 22.12 or later within the 22 series, Node 24 and Node 26 or later. The desktop wrapper targets macOS 13 or later on Apple silicon or Intel. On macOS 13.0–13.4, use Node 22 because official Node 24 binaries require macOS 13.5 or later. The browser studio also runs on Linux with the local tools installed for the features you use.
 

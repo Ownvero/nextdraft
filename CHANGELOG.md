@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0
+
+- Fixed native startup when testing alongside another local studio and verified server shutdown and restart.
+- Restored Homebrew FFmpeg compatibility in sandboxed Cutter workers.
+- Improved the native Bang On Pro handoff when a copy is installed in the user Applications folder.
+
 ## 1.0.0-rc.1
 
 - Added local session sign-in, same-origin API checks, credential redaction and a separate, scoped share tunnel for Instagram Reels.

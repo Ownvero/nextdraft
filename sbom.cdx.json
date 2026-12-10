@@ -19,12 +19,12 @@
       }
     ],
     "component": {
-      "bom-ref": "nextdraft@1.0.0-rc.1",
+      "bom-ref": "nextdraft@1.0.0",
       "type": "library",
       "name": "nextdraft",
-      "version": "1.0.0-rc.1",
+      "version": "1.0.0",
       "scope": "required",
-      "purl": "pkg:npm/nextdraft@1.0.0-rc.1",
+      "purl": "pkg:npm/nextdraft@1.0.0",
       "properties": [
         {
           "name": "cdx:npm:package:private",
@@ -1577,7 +1577,7 @@
   ],
   "dependencies": [
     {
-      "ref": "nextdraft@1.0.0-rc.1",
+      "ref": "nextdraft@1.0.0",
       "dependsOn": [
         "@astryxdesign/core@0.7.21",
         "lucide-react@0.475.0",
