@@ -16,24 +16,6 @@ import {
 } from "./video-inspector";
 import type { AgentRole, ChatMessage } from "./types";
 
-function detectTargetRole(prompt: string, explicitRole?: AgentRole): AgentRole {
-  if (explicitRole && explicitRole !== "chief") return explicitRole;
-  const lower = prompt.toLowerCase();
-  if (/\b(@outreach|sponsor|sponsorship|brand deal|brand deals|outreach|pitch)\b/.test(lower)) {
-    return "outreach";
-  }
-  if (/\b(@script|script|scripts|hook|hooks|caption|captions|write a video)\b/.test(lower)) {
-    return "scriptwriter";
-  }
-  if (/\b(@editor|@cutter|premiere|ffmpeg|rough cut|b-roll|edit this video|edit my video)\b/.test(lower)) {
-    return "editor";
-  }
-  if (/\b(@research|@scout|research|trend|trends|competitor|competitors|outlier|outliers)\b/.test(lower)) {
-    return "researcher";
-  }
-  return "chief";
-}
-
 function buildScopedBrainContext(role: AgentRole): string {
   const brainFiles = readBrainFiles();
   // Always include permanent Creator Brain memory.md plus role-specific docs
@@ -178,7 +160,7 @@ export function getActiveChats(): Record<string, ActiveChatTurn> {
 
 export async function runAgentTurn(
   userPrompt: string,
-  explicitRole?: AgentRole,
+  routedTo: AgentRole,
   activeCardId?: string
 ): Promise<{
   userMessage: ChatMessage;
@@ -200,7 +182,6 @@ export async function runAgentTurn(
   db.messages.push(userMessage);
   writeDb(db);
 
-  const routedTo = detectTargetRole(userPrompt, explicitRole);
   const trackingKey = activeCardId || "__global__";
   g.__nextdraftActiveChats![trackingKey] = {
     cardId: trackingKey,
@@ -274,7 +255,7 @@ export async function runAgentTurn(
         (projectJob.summary
           ? `Cutter's Summary of What Was Edited:\n${projectJob.summary.slice(0, 1200)}\n`
           : "") +
-        `IMPORTANT: When ${creatorName} discusses "the edit", "the video", "the title", or "subtitles" here, they are talking about THIS video edit above - do NOT mix it up with an unrelated script. Also note: chatting with Director does NOT automatically re-render the video file; if they want Cutter to apply edits to the MP4, remind them to use the Revise box under the video (or say "revise the edit: ...").\n`
+        `Answer questions about this edit using the stored status and summary above. The app handles render requests separately. Do not launch a render or claim that you started, restarted, or verified a revision in this chat turn. If the request is unclear, ask which change they want applied to the current cut.\n`
       : "";
 
     const projectContext = activeCard

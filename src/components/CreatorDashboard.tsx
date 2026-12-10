@@ -47,6 +47,7 @@ import ScriptsPanel, {
 import PluginsTab from "./PluginsTab";
 import HomeDashboard from "./HomeDashboard";
 import OnboardingWizard from "./OnboardingWizard";
+import { routeProjectChat } from "@/lib/chat-routing";
 import type {
   AgentRole,
   BrainFile,
@@ -147,27 +148,6 @@ const PROVIDER_MODELS: Record<
   ],
   demo: [{ value: "demo-mode", label: "Demo Preview ($0)" }],
 };
-
-function guessWorkingAgentFromPrompt(
-  text: string,
-  hasVideo: boolean
-): StudioPersona {
-  if (hasVideo) return "cutter";
-  const lower = text.toLowerCase();
-  if (/\b(@editor|@cutter|rough cut|hyperframes|premiere|ffmpeg|edit this video|edit my video)\b/.test(lower)) {
-    return "cutter";
-  }
-  if (/\b(@outreach|sponsor|sponsorship|brand deal|outreach|pitch)\b/.test(lower)) {
-    return "thumbnail";
-  }
-  if (/\b(@script|script|hook|hooks|caption|write a video)\b/.test(lower)) {
-    return "script";
-  }
-  if (/\b(@research|@scout|research|trend|trends|competitor|outlier|outliers)\b/.test(lower)) {
-    return "scout";
-  }
-  return "director";
-}
 
 function renderInlineMarkdown(text: string): React.ReactNode {
   const parts = text.split(
@@ -670,9 +650,15 @@ export default function CreatorDashboard() {
           }
         : undefined;
 
-    const guessed = guessWorkingAgentFromPrompt(text, Boolean(attachmentsPayload));
+    const intent = routeProjectChat({
+      prompt: text,
+      hasProjectVideo: Boolean(data?.videoJobs?.some((job) => job.cardId === activeCard.id)),
+      hasFootage: Boolean(attachmentsPayload?.footagePaths?.length),
+      hasReference: Boolean(attachmentsPayload?.referencePath || attachmentsPayload?.referenceUrl),
+    });
+    const optimisticId = `optimistic-${Date.now()}`;
     setSending(true);
-    setWorkingPersona(guessed);
+    setWorkingPersona(AGENT_META[intent.role].persona);
     setChatError(null);
     if (!customPrompt) setPrompt("");
 
@@ -701,7 +687,7 @@ export default function CreatorDashboard() {
             messages: [
               ...prev.messages,
               {
-                id: `optimistic-${Date.now()}`,
+                id: optimisticId,
                 cardId: activeCard.id,
                 sender: "user",
                 content: text,
@@ -727,6 +713,17 @@ export default function CreatorDashboard() {
       const json = await res.json();
       if (!res.ok) {
         setChatError(json.error || "Director request failed");
+        if (res.status === 409 && !customPrompt) {
+          setPrompt(text);
+          setChatFootagePaths(attachmentsPayload?.footagePaths ?? []);
+          setChatReferencePath(attachmentsPayload?.referencePath ?? "");
+          setChatReferenceUrl(attachmentsPayload?.referenceUrl ?? "");
+          setShowRefUrlInput(Boolean(attachmentsPayload?.referenceUrl));
+          setData((prev) => prev && {
+            ...prev,
+            messages: prev.messages.filter((message) => message.id !== optimisticId),
+          });
+        }
       } else {
         if (json.videoJob) {
           setDeliverableTab("roughcut");

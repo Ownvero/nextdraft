@@ -1,10 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runAgentTurn } from "@/lib/agents";
+import { routeProjectChat } from "@/lib/chat-routing";
+import { resolveSafeFile, UnsafePathError } from "@/lib/safe-paths";
 import { readDb, writeDb } from "@/lib/store";
 import {
+  recoverInterruptedVideoJobs,
   retryAutonomousVideoJob,
   reviseAutonomousVideoJob,
   startAutonomousVideoJob,
+  VideoJobBusyError,
 } from "@/lib/video-jobs";
 import type { AgentRole } from "@/lib/types";
 
@@ -35,63 +39,35 @@ export async function POST(req: NextRequest) {
     const inlineUrl = extractSocialVideoUrl(prompt);
     const resolvedRefUrl = body.attachments?.referenceUrl || inlineUrl;
 
-    const hasExplicitVideoAttachments = Boolean(
-      (body.attachments?.footagePaths && body.attachments.footagePaths.length > 0) ||
-        body.attachments?.referencePath ||
-        body.attachments?.referenceUrl
-    );
-
-    const db = readDb();
-    // Look for the latest job in THIS project first
     const projectJob = body.cardId
-      ? db.videoJobs.find((j) => j.cardId === body.cardId)
-      : db.videoJobs[0];
+      ? recoverInterruptedVideoJobs().videoJobs.find((j) => j.cardId === body.cardId)
+      : undefined;
+    const intent = routeProjectChat({
+      prompt,
+      role: body.role,
+      hasProjectVideo: Boolean(projectJob),
+      hasFootage: Boolean(body.attachments?.footagePaths?.length),
+      hasReference: Boolean(body.attachments?.referencePath || body.attachments?.referenceUrl),
+    });
 
-    const wantsVideoRetry =
-      /^(?:can you\s+)?(?:please\s+)?(?:retry|restart)\s+(?:it|(?:the|this)\s+(?:edit|video|render))\b/i.test(prompt);
-    if (body.cardId && projectJob && wantsVideoRetry && !hasExplicitVideoAttachments) {
+    if (intent.action === "retry" && projectJob) {
       const result = await retryAutonomousVideoJob(projectJob.id);
       return NextResponse.json({ routedTo: "editor", videoJob: result.job });
     }
 
-    const looksLikeQuestionOnly =
-      /^(wait|why|what|how|do you|did you|can you explain|is the|are we)\b/i.test(
-        prompt
-      ) ||
-      (prompt.endsWith("?") &&
-        !/\b(revise|re-edit|redo|remake|re-render|render again)\b/i.test(prompt));
-
-    const hasExplicitRevisionCommand =
-      /\b(revise|re-edit|redo the (?:video|edit|cut)|remake the (?:video|edit|cut)|re-render|render (?:v\d+|again|the edit)|update the (?:video|edit|cut|captions?|subtitles?|title)|fix the (?:captions?|subtitles?|audio|cuts?|edit)|change the (?:style|captions?|subtitles?|title|music) (?:in|on|of) the (?:video|edit)|apply (?:that|this|those) to the (?:video|edit))\b/i.test(
-        prompt
-      );
-
-    const looksLikeVideoRevision =
-      Boolean(projectJob) &&
-      projectJob!.status !== "running" &&
-      !hasExplicitVideoAttachments &&
-      !looksLikeQuestionOnly &&
-      hasExplicitRevisionCommand;
-
-    if (looksLikeVideoRevision && projectJob) {
+    if (intent.action === "revise" && projectJob) {
       const job = reviseAutonomousVideoJob(projectJob.id, prompt, {
         referenceUrl: resolvedRefUrl,
+        referencePath: body.attachments?.referencePath
+          ? resolveSafeFile(body.attachments.referencePath, ["video"])
+          : undefined,
         postToChat: true,
+        handoffFromDirector: true,
       });
-      return NextResponse.json({
-        routedTo: "editor",
-        videoJob: job,
-      });
+      return NextResponse.json({ routedTo: "editor", videoJob: job });
     }
 
-    const wantsAutonomousVideoBuild =
-      hasExplicitVideoAttachments ||
-      (body.role === "editor" &&
-        /\b(edit|render|create|make|replicate|clone|animate|intro|reel|short|video|hyperframes)\b/i.test(
-          prompt
-        ));
-
-    if (wantsAutonomousVideoBuild) {
+    if (intent.action === "create") {
       const jobRes = await startAutonomousVideoJob({
         prompt,
         footagePaths: body.attachments?.footagePaths,
@@ -108,11 +84,13 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const result = await runAgentTurn(prompt, body.role, body.cardId);
+    const result = await runAgentTurn(prompt, intent.role, body.cardId);
     return NextResponse.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Agent run failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const status = err instanceof VideoJobBusyError ? 409
+      : err instanceof UnsafePathError ? err.status : 500;
+    return NextResponse.json({ error: message }, { status });
   }
 }
 

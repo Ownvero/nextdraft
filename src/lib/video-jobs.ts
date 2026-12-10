@@ -729,12 +729,14 @@ export async function startAutonomousVideoJob(params: {
   return { job, userMessage, replyMessage };
 }
 
+export class VideoJobBusyError extends Error {}
+
 export async function retryAutonomousVideoJob(jobId: string) {
   const { videoJobs } = recoverInterruptedVideoJobs();
   const existing = videoJobs.find((job) => job.id === jobId);
   if (!existing) throw new Error("Video job not found.");
   if (existing.status === "running" || preparingJobs.has(jobId) || getProcMap().has(jobId)) {
-    throw new Error("Cutter is still stopping or rendering. Try again when it has stopped.");
+    throw new VideoJobBusyError("Cutter is still stopping or rendering. Try again when it has stopped.");
   }
   if (existing.status !== "failed" && existing.status !== "canceled") {
     throw new Error("Only stopped or failed edits can be retried.");
@@ -756,13 +758,18 @@ export async function retryAutonomousVideoJob(jobId: string) {
 export function reviseAutonomousVideoJob(
   jobId: string,
   revisionPrompt: string,
-  extra?: { referenceUrl?: string; referencePath?: string; postToChat?: boolean }
+  extra?: {
+    referenceUrl?: string;
+    referencePath?: string;
+    postToChat?: boolean;
+    handoffFromDirector?: boolean;
+  }
 ): VideoJob {
   const db = readDb();
   const existing = db.videoJobs.find((j) => j.id === jobId);
   if (!existing) throw new Error("Video job not found");
   if (existing.status === "running" || preparingJobs.has(jobId) || getProcMap().has(jobId)) {
-    throw new Error("Wait for the current render to finish (or cancel it) before revising.");
+    throw new VideoJobBusyError("Cutter is still rendering or stopping. Send your feedback once it has stopped.");
   }
 
   const nextVersion = (existing.version || 1) + 1;
@@ -808,9 +815,11 @@ export function reviseAutonomousVideoJob(
       {
         id: makeId("msg"),
         cardId: existing.cardId,
-        sender: "editor",
-        content: `Cutter is starting your **v${nextVersion}** revision with **${worker.label}**.`,
-        model: `${worker.provider}/${worker.model}`,
+        sender: extra.handoffFromDirector ? "chief" : "editor",
+        content: extra.handoffFromDirector
+          ? `I sent your notes to **Cutter**. It’s starting **v${nextVersion}** with **${worker.label}**.`
+          : `Cutter is starting your **v${nextVersion}** revision with **${worker.label}**.`,
+        model: extra.handoffFromDirector ? undefined : `${worker.provider}/${worker.model}`,
         costUsd: 0,
         videoJobId: jobId,
         createdAt: new Date(Date.now() + 10).toISOString(),
