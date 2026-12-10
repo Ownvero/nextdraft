@@ -3,12 +3,26 @@ set -euo pipefail
 
 # Builds a native macOS desktop app (/Applications/AskLibz.app) pointed at this repo.
 REPO_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_BUNDLE="${1:-/Applications/AskLibz.app}"
+if [[ -n "${1:-}" ]]; then
+  APP_BUNDLE="$1"
+elif [[ -w "/Applications" ]]; then
+  APP_BUNDLE="/Applications/AskLibz.app"
+else
+  mkdir -p "$HOME/Applications"
+  APP_BUNDLE="$HOME/Applications/AskLibz.app"
+fi
+
 BIN_PATH="$APP_BUNDLE/Contents/MacOS/AskLibz"
 PLIST_PATH="$APP_BUNDLE/Contents/Info.plist"
+ICON_SRC="$REPO_DIR/scripts/AppIcon.icns"
 
 if [[ "$(uname)" != "Darwin" ]]; then
   echo "macOS desktop app build is only supported on macOS."
+  exit 1
+fi
+
+if ! command -v swiftc >/dev/null 2>&1; then
+  echo "Xcode Command Line Tools (swiftc) are required to build AskLibz.app. Run: xcode-select --install"
   exit 1
 fi
 
@@ -17,35 +31,50 @@ mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
 echo "Compiling native Swift macOS app..."
 swiftc -O -framework Cocoa -framework WebKit "$REPO_DIR/scripts/AskLibzApp.swift" -o "$BIN_PATH"
 
-if [[ ! -f "$PLIST_PATH" ]]; then
-  cat > "$PLIST_PATH" <<EOF
+if [[ -f "$ICON_SRC" ]]; then
+  cp "$ICON_SRC" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
+fi
+
+cat > "$PLIST_PATH" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+  <key>CFBundleDevelopmentRegion</key>
+  <string>en</string>
+  <key>CFBundleDisplayName</key>
+  <string>AskLibz</string>
   <key>CFBundleExecutable</key>
   <string>AskLibz</string>
+  <key>CFBundleIconFile</key>
+  <string>AppIcon</string>
   <key>CFBundleIdentifier</key>
   <string>com.asklibz.studio</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
   <key>CFBundleName</key>
   <string>AskLibz</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
-  <string>1.0</string>
+  <string>1.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>2</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
   <key>NSAppTransportSecurity</key>
   <dict>
     <key>NSAllowsLocalNetworking</key>
     <true/>
   </dict>
+  <key>NSHighResolutionCapable</key>
+  <true/>
   <key>StudioRepoPath</key>
   <string>$REPO_DIR</string>
 </dict>
 </plist>
 EOF
-else
-  /usr/libexec/PlistBuddy -c "Set :StudioRepoPath $REPO_DIR" "$PLIST_PATH" 2>/dev/null \
-    || /usr/libexec/PlistBuddy -c "Add :StudioRepoPath string $REPO_DIR" "$PLIST_PATH"
-fi
+
+/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_BUNDLE" 2>/dev/null || true
 
 echo "Built $APP_BUNDLE -> $REPO_DIR"

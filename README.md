@@ -69,9 +69,11 @@ Your local `data/db.json`, `data/brain/*.md`, API keys, and rendered videos are 
   - `ffmpeg`, `yt-dlp`, `whisper-cpp` (`whisper-cli`), `python3`, `cloudflared`
   - On macOS: `brew install ffmpeg yt-dlp whisper-cpp python cloudflared`
 
-## Optional: Native macOS Desktop App
+## Native macOS Desktop App
 
-On macOS, compile a lightweight native window wrapper (`/Applications/AskLibz.app`):
+On macOS (with Xcode Command Line Tools installed), `./setup.sh` automatically compiles and installs **AskLibz.app** into `/Applications/` (or `~/Applications/`), so you can launch it straight from Spotlight or your Dock without keeping a browser tab open.
+
+You can also rebuild it anytime with:
 
 ```bash
 chmod +x scripts/build-mac-app.sh
