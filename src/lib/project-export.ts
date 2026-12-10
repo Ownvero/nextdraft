@@ -436,6 +436,152 @@ interface DiscoveredCutterTimeline {
   words: TimedWord[];
 }
 
+async function prepareSelfContainedOverlay(
+  workDir: string,
+  overlayPath: string
+): Promise<string> {
+  const workSub = path.join(workDir, "work");
+  const fcPath = path.join(workSub, "final.fc");
+  const cutPath = path.join(workSub, "cut.mov");
+  const maskPath = path.join(workSub, "mask.png");
+
+  if (
+    !fs.existsSync(fcPath) ||
+    !fs.existsSync(cutPath) ||
+    !fs.existsSync(maskPath)
+  ) {
+    return overlayPath;
+  }
+
+  let fc = "";
+  try {
+    fc = fs.readFileSync(fcPath, "utf-8");
+  } catch {
+    return overlayPath;
+  }
+
+  if (!fc.includes("alphamerge")) return overlayPath;
+
+  const scaleMatch = fc.match(/scale=(\d+):(\d+),format=rgba\[ins\]/);
+  const ovMatch = fc.match(
+    /\[insm\]overlay=(\d+):(\d+):enable='([^']+)'/
+  );
+  if (!scaleMatch || !ovMatch) return overlayPath;
+
+  const [, w, h] = scaleMatch;
+  const [, x, y, enableExpr] = ovMatch;
+  const cachedPath = path.join(workSub, "overlay_nle.mov");
+
+  try {
+    if (
+      fs.existsSync(cachedPath) &&
+      fs.statSync(cachedPath).size > 100_000 &&
+      fs.statSync(cachedPath).mtimeMs >= fs.statSync(overlayPath).mtimeMs
+    ) {
+      return cachedPath;
+    }
+  } catch {}
+
+  try {
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-i",
+        overlayPath,
+        "-i",
+        cutPath,
+        "-i",
+        maskPath,
+        "-filter_complex",
+        `[1:v]scale=${w}:${h},format=rgba[ins];[ins][2:v]alphamerge[insm];[0:v]format=rgba[ov];[ov][insm]overlay=${x}:${y}:enable='${enableExpr}':format=auto`,
+        "-c:v",
+        "prores_ks",
+        "-profile:v",
+        "4444",
+        "-pix_fmt",
+        "yuva444p10le",
+        "-an",
+        cachedPath,
+      ],
+      { env: EXEC_ENV, timeout: 120_000 }
+    );
+    if (fs.existsSync(cachedPath) && fs.statSync(cachedPath).size > 100_000) {
+      return cachedPath;
+    }
+  } catch {
+    // Fall back to original overlay.mov if FFmpeg fails
+  }
+
+  return overlayPath;
+}
+
+async function computeAudioEnvelopeDb(params: {
+  audioSourcePath: string;
+  durationSec: number;
+  hopSec?: number;
+}): Promise<number[] | null> {
+  const hopSec = params.hopSec ?? 0.05;
+  const sampleRate = 8000;
+  try {
+    const { stdout } = await execFileAsync(
+      "ffmpeg",
+      [
+        "-v",
+        "error",
+        "-i",
+        params.audioSourcePath,
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        String(sampleRate),
+        "-f",
+        "s16le",
+        "pipe:1",
+      ],
+      {
+        env: EXEC_ENV,
+        encoding: "buffer" as unknown as BufferEncoding,
+        maxBuffer: 64 * 1024 * 1024,
+        timeout: 20_000,
+      }
+    );
+    const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout, "binary");
+    const totalSamples = Math.floor(buf.length / 2);
+    if (totalSamples < 100) return null;
+
+    const samplesPerHop = Math.max(1, Math.round(sampleRate * hopSec));
+    const numHops = Math.max(
+      1,
+      Math.ceil(
+        Math.max(params.durationSec, totalSamples / sampleRate) / hopSec
+      )
+    );
+    const envelope: number[] = new Array(numHops);
+
+    for (let h = 0; h < numHops; h++) {
+      const start = h * samplesPerHop;
+      const end = Math.min(totalSamples, start + samplesPerHop);
+      if (start >= end) {
+        envelope[h] = -72;
+        continue;
+      }
+      let sumSq = 0;
+      for (let i = start; i < end; i++) {
+        const s = buf.readInt16LE(i * 2) / 32768;
+        sumSq += s * s;
+      }
+      const rms = Math.sqrt(sumSq / (end - start));
+      const db = rms > 1e-6 ? 20 * Math.log10(rms) : -80;
+      envelope[h] = Math.max(-80, Math.min(0, Number(db.toFixed(2))));
+    }
+    return envelope;
+  } catch {
+    return null;
+  }
+}
+
 async function discoverCutterTimeline(params: {
   workDir?: string;
   footagePaths: string[];
@@ -591,10 +737,11 @@ async function discoverCutterTimeline(params: {
   for (const ovPath of overlayCandidates) {
     if (!fs.existsSync(ovPath)) continue;
     try {
-      const meta = await probeVideo(ovPath);
+      const resolvedOv = await prepareSelfContainedOverlay(workDir, ovPath);
+      const meta = await probeVideo(resolvedOv);
       if (meta.width > 0 && meta.duration > 0.1) {
         result.overlays.push({
-          filePath: path.resolve(ovPath),
+          filePath: path.resolve(resolvedOv),
           label: "Motion Graphics & Captions",
           startSec: 0,
           durationSec: meta.duration,
@@ -1508,12 +1655,22 @@ function buildBangOnEditorProject(params: {
   overlays: OverlayLayer[];
   music: MusicLayer[];
   words: TimedWord[];
+  audioEnvelope?: number[] | null;
 }): {
   projectJson: string;
   primaryAssetId: string;
   analysisJson?: string;
 } {
-  const { title, primary, extraClips, segments, overlays, music, words } = params;
+  const {
+    title,
+    primary,
+    extraClips,
+    segments,
+    overlays,
+    music,
+    words,
+    audioEnvelope,
+  } = params;
   // Swift ISO8601DateFormatter expects UTC without fractional seconds
   const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
@@ -1647,18 +1804,23 @@ function buildBangOnEditorProject(params: {
   };
 
   let analysisJson: string | undefined;
-  if (words.length > 0) {
+  if (words.length > 0 || (audioEnvelope && audioEnvelope.length > 0)) {
     const hop = 0.05;
-    const sampleCount = Math.max(
-      1,
-      Math.ceil(Math.max(0.1, primary.meta.duration) / hop)
-    );
-    const envelope = new Array<number>(sampleCount).fill(-52);
-    for (const seg of activeSegments) {
-      const a = Math.max(0, Math.floor(seg.start / hop));
-      const b = Math.min(sampleCount - 1, Math.ceil(seg.end / hop));
-      for (let i = a; i <= b; i++) {
-        envelope[i] = -18;
+    let envelope: number[];
+    if (audioEnvelope && audioEnvelope.length > 0) {
+      envelope = audioEnvelope;
+    } else {
+      const sampleCount = Math.max(
+        1,
+        Math.ceil(Math.max(0.1, primary.meta.duration) / hop)
+      );
+      envelope = new Array<number>(sampleCount).fill(-52);
+      for (const seg of activeSegments) {
+        const a = Math.max(0, Math.floor(seg.start / hop));
+        const b = Math.min(sampleCount - 1, Math.ceil(seg.end / hop));
+        for (let i = a; i <= b; i++) {
+          envelope[i] = -18;
+        }
       }
     }
     analysisJson = JSON.stringify(
@@ -1670,7 +1832,7 @@ function buildBangOnEditorProject(params: {
         speech: activeSegments.map((s) => ({ start: s.start, end: s.end })),
         speechLevelDb: -16,
         thresholdDb: -38,
-        transcribed: true,
+        transcribed: words.length > 0,
         words: words.map((w) => ({
           end: w.end,
           start: w.start,
@@ -1850,6 +2012,14 @@ export async function exportVideoProject(params: {
     fs.mkdirSync(projectDir, { recursive: true });
   }
   const outPath = path.join(projectDir, "project.json");
+  const audioEnvelope = effectivePrimaryMeta.hasAudio
+    ? await computeAudioEnvelopeDb({
+        audioSourcePath: effectivePrimaryPath,
+        durationSec: effectivePrimaryMeta.duration,
+        hopSec: 0.05,
+      })
+    : null;
+
   const built = buildBangOnEditorProject({
     title: projectTitle,
     primary,
@@ -1858,6 +2028,7 @@ export async function exportVideoProject(params: {
     overlays: discovered.overlays,
     music: discovered.music,
     words: discovered.words,
+    audioEnvelope,
   });
   fs.writeFileSync(outPath, built.projectJson, "utf-8");
 
