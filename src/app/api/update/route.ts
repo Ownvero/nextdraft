@@ -83,7 +83,11 @@ export async function GET() {
           }
         );
         if (cmp.ok) {
-          const c = (await cmp.json()) as { total_commits?: number; files?: { filename: string }[] };
+          const c = (await cmp.json()) as { status?: string; total_commits?: number; files?: { filename: string }[] };
+          // "behind": upstream main is behind this checkout (local commits) — nothing to install.
+          if (c.status === "behind" || c.status === "identical") {
+            return NextResponse.json({ supported: true, upToDate: true, localSha, remoteSha, repoUrl: `https://github.com/${UPSTREAM_REPO}`, note: "Your copy is ahead of the public release." });
+          }
           commitCount = c.total_commits;
           changedFiles = (c.files ?? []).map((f) => f.filename).slice(0, 200);
         }

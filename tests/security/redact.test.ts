@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isMasked, redactSettings, sanitizeSettingsPatch, scrubSecretsFromText } from "@/lib/redact";
 import type { SettingsConfig } from "@/lib/types";
 
-const SECRET = "sk-live-0123456789abcdefSECRET";
+const SECRET = "FAKE-TEST-VALUE-not-a-real-credential-SECRET";
 
 function settings(): SettingsConfig {
   return {

@@ -8,7 +8,9 @@
     "start": "node scripts/print-signin.mjs && next start -H 127.0.0.1 -p 3000",
     "lint": "next lint",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "signin": "node scripts/print-signin.mjs --show",
+    "sbom": "npm sbom --sbom-format cyclonedx --omit dev > sbom.cdx.json"
   },
   "dependencies": {
     "@astryxdesign/core": "^0.7.21",
@@ -29,5 +31,6 @@
   },
   "engines": {
     "node": ">=20"
-  }
+  },
+  "license": "MIT"
 }

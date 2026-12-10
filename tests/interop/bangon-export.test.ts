@@ -32,6 +32,6 @@ describe.skipIf(!hasFfmpeg())("Bang On Pro project export", () => {
     expect(project.media.length).toBeGreaterThan(0);
     expect(project.clips.length).toBeGreaterThan(0);
     expect(fs.realpathSync(project.media[0].path)).toBe(fs.realpathSync(clip));
-    if (process.env.BOE_INTEROP_OUT) fs.writeFileSync(process.env.BOE_INTEROP_OUT, res.projectDir);
+    if (process.env.BOE_INTEROP_OUT) fs.writeFileSync(process.env.BOE_INTEROP_OUT, String(res.projectDir));
   }, 120_000);
 });

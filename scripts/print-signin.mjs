@@ -26,4 +26,10 @@ if (!/^[a-f0-9]{64}$/.test(token)) {
 }
 fs.chmodSync(file, 0o600);
 const port = process.env.PORT || "3000";
-console.log(`\n  Nextdraft sign-in link (keep it private):\n  http://localhost:${port}/?nd_token=${token}\n`);
+// Only show the link on an interactive terminal: when output is redirected
+// (the Mac app's server log, CI, nohup) it would leave the token on disk.
+if (process.stdout.isTTY || process.argv.includes("--show")) {
+  console.log(`\n  Nextdraft sign-in link (keep it private):\n  http://localhost:${port}/?nd_token=${token}\n`);
+} else {
+  console.log("\n  Nextdraft session token ready. Run `npm run signin` in a terminal for the sign-in link.\n");
+}

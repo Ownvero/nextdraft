@@ -216,7 +216,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
         proc.arguments = [
             "-lc",
-            "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH\"; cd \"\(appRoot)\" && exec npm run dev > \"\(logPath)\" 2>&1"
+            "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH\"; umask 077; cd \"\(appRoot)\" && exec npm run dev > \"\(logPath)\" 2>&1"
         ]
         proc.terminationHandler = { [weak self] p in
             DispatchQueue.main.async {

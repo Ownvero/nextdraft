@@ -60,7 +60,7 @@ cd nextdraft
 npm run dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). The **Studio Setup Guide** walks you through your profile, AI engine, Brand Brain and channels.
+`npm run dev` prints a private **sign-in link** (`http://localhost:3000/?nd_token=…`). Open it once; your browser keeps a session cookie and the token is removed from the address bar. Run `npm run signin` to print the link again. **Nextdraft.app signs in automatically.** The **Studio Setup Guide** walks you through your profile, AI engine, Brand Brain and channels.
 
 For API setup (Instagram, TikTok, X, Gmail, Telegram and Postiz), see [docs/CONNECT_SOCIALS.md](docs/CONNECT_SOCIALS.md).
 
@@ -108,8 +108,10 @@ The web studio runs anywhere Node.js runs. Native Finder pickers, macOS notifica
 
 When a new version ships to `Ownvero/nextdraft`, an **Update available** badge appears in the top bar.
 
-- **In the app:** **Models → Software Updates → Install Update**
-- **In a terminal:** `./update.sh`
+- **In the app:** **Models → Software Updates → Install Update**. You see the incoming commits and changed files (with a link to the full diff) and confirm before anything changes. Only a fast-forward of the exact commit you reviewed is applied, packages are installed from the lockfile with `npm ci --ignore-scripts`, and a failed install rolls back.
+- **In a terminal:** `./update.sh` shows the same summary and asks before applying.
+
+Updates refuse to run if you have edited Nextdraft's tracked source files.
 
 Your `data/db.json`, `data/brain/*.md`, API keys and rendered videos are git-ignored and untouched by updates.
 
@@ -119,10 +121,23 @@ Nextdraft is the new name for AskLibz Studio. Your data carries over automatical
 
 ## Privacy & Security
 
-- Binds to `127.0.0.1` only (not exposed to your Wi-Fi/LAN), and [src/middleware.ts](src/middleware.ts) enforces same-origin and localhost checks on `/api/*`.
+- Binds to `127.0.0.1` only (not exposed to your Wi-Fi/LAN). [src/middleware.ts](src/middleware.ts) requires a local session (token in `data/.session-token`, owner-only) for every page and API, and enforces localhost Host plus same-origin checks.
+- API keys and tokens are never sent back to the browser: the settings and state APIs return masked values only. `data/` is created owner-only (`0700`/`0600`).
+- Files are only read from paths that pass real-path, extension and file-signature checks; hidden and `Library` folders can't be used as footage folders.
+- Instagram Reels publishing shares exactly one video file through a separate, temporary server (max 30 minutes); the studio itself is never exposed through the tunnel.
+- AI CLI agents run with tool allowlists and a minimal environment, never with permission-bypass flags; the video agent has read-only access to your footage and a 45-minute limit.
+- If `db.json` is damaged it is quarantined and restored from the backup; Nextdraft never silently replaces your data with a blank studio.
+- Report security issues privately: see [SECURITY.md](SECURITY.md).
 - `data/db.json`, `data/brain/*.md`, `data/media/` and `data/video-jobs/` are git-ignored.
 - A recovery copy of your database (mode `0600`) is kept at `~/Library/Application Support/Nextdraft/db.backup.json`, so re-cloning doesn't wipe your data. Delete that folder too for a full uninstall.
 - Fresh clones start `data/brain/` from the clean templates in `data/brain-templates/`.
+
+## Known Limitations
+
+- Credentials are stored in `data/db.json` with owner-only permissions, not yet in the macOS Keychain.
+- TikTok follower counts are not available through Postiz; Instagram "followers" from Postiz are new followers gained in the period, not the total.
+- Postiz's public API is rate limited (as low as 30 requests per hour); analytics are cached.
+- Instagram Reels publishing from a local file requires `cloudflared`.
 
 ## License
 
