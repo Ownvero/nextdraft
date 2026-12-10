@@ -82,98 +82,10 @@ const DEFAULT_SETTINGS: SettingsConfig = {
 };
 
 function createSeedState(): DatabaseState {
-  const now = new Date().toISOString();
   return {
-    cards: [
-      {
-        id: "card-1",
-        title: "Why I Replaced 5 SaaS Tools With One Local AI Dashboard",
-        hook: "I stopped paying $180/mo for creator tools and built my own AI team on my Mac.",
-        platforms: ["youtube", "instagram", "tiktok"],
-        stage: "scripting",
-        researchNotes:
-          "Outlier angle: Builders & creators love behind-the-scenes local setups that cut subscriptions. Open with a 2-second screen recording of the dashboard routing a task across models.",
-        script:
-          "[0:00 - VISUAL: Screen recording of studio dashboard]\nI stopped paying $180 a month for social media tools and built my own AI team locally.\n\n[0:05 - VISUAL: Talking head, punchy zoom]\nHere's the real play: instead of one generic chatbot, I split it into a Head of Agents.\n\n[0:12 - VISUAL: Split screen showing Research -> Script -> Outreach]\nOne model handles research and routing. Claude writes the scripts using my Brand Brain markdown files. Nothing posts or sends an email until I approve it.\n\n[0:28 - VISUAL: Live cost meter showing $0.00]\nTotal extra API cost for the whole week? Zero.\n\n[0:35 - CTA]\nComment 'STUDIO' if you want the exact open-source stack.",
-        footagePath: "",
-        editNotes:
-          "Cut all silences >0.25s. Burn bold white captions with indigo highlight on key numbers ($180, $0.14). Zoom punch-in at 0:05 and 0:28.",
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: "card-2",
-        title: "The DOE Framework: Why Your AI Automations Keep Breaking",
-        hook: "Most people build AI workflows completely backwards, here is the 3-layer fix.",
-        platforms: ["youtube", "instagram"],
-        stage: "idea",
-        researchNotes:
-          "Explain Directive (markdown SOPs) -> Orchestration (Head of Agents) -> Execution (deterministic local scripts). High save-rate educational Reel/Short.",
-        script: "",
-        footagePath: "",
-        editNotes: "",
-        createdAt: now,
-        updatedAt: now,
-      },
-      {
-        id: "card-3",
-        title: "How I Cut 2 Hours of Premiere Pro Rough Cuts in 4 Minutes",
-        hook: "Watch an AI agent turn 20 minutes of raw footage into a clean Premiere timeline.",
-        platforms: ["youtube", "tiktok"],
-        stage: "filming",
-        researchNotes:
-          "Demo local Whisper transcription + FFmpeg silence removal / Premiere Pro MCP bridge. Huge interest from solo editors and YouTubers.",
-        script:
-          "[0:00 - VISUAL: Messy 20-min timeline snapping into clean 60s cut]\nIf you're still manually cutting dead air in Premiere Pro, you're wasting 2 hours every video...",
-        footagePath: "/Users/yourname/Movies/raw-premiere-demo.mp4",
-        editNotes: "Stage 2 ready: run local Whisper + silence trim pass.",
-        createdAt: now,
-        updatedAt: now,
-      },
-    ],
-    leads: [
-      {
-        id: "lead-1",
-        brand: "Riverside.fm",
-        contactName: "Partnerships Team",
-        contactEmail: "partnerships@riverside.fm",
-        category: "Creator Audio/Video SaaS",
-        estimatedDeal: "$1,500 – $2,500",
-        pitchAngle:
-          "Show how raw 4K Riverside recordings drop straight into my local AI rough-cut pipeline for Shorts/Reels.",
-        emailSubject: "Video concept: 4K Riverside -> AI Rough Cut workflow",
-        emailBody:
-          "Hey team,\n\nI run a channel covering practical AI systems for creators across YouTube, IG, and TikTok.\n\nI'm filming a breakdown next week on turning raw talking-head footage into ready-to-post Shorts in under 5 minutes using local AI tools. Riverside's clean 4K local tracks would make the perfect starting step for the demo.\n\nOpen to a quick 60-second dedicated integration on this video + cross-post to Reels/TikTok?\n\nBest,\nCreator",
-        status: "draft",
-        createdAt: now,
-      },
-      {
-        id: "lead-2",
-        brand: "ElevenLabs",
-        contactName: "Creator Relations",
-        contactEmail: "creators@elevenlabs.io",
-        category: "AI Voice & Audio",
-        estimatedDeal: "$1,200 – $2,000",
-        pitchAngle:
-          "Behind-the-scenes of adding AI voiceovers & SFX automatically inside a local creator studio.",
-        emailSubject: "Sponsoring my 'Local AI Creator Studio' build series",
-        emailBody:
-          "Hi there,\n\nI'm documenting how I built my own local AI social media dashboard from scratch for my audience of creators and builders.\n\nEpisode 2 covers automated B-roll and audio polish, would love to feature ElevenLabs for the SFX and voiceover step across YouTube, IG Reels, and TikTok.\n\nWant me to send over the script outline and rates?\n\nBest,\nCreator",
-        status: "draft",
-        createdAt: now,
-      },
-    ],
-    messages: [
-      {
-        id: "msg-welcome",
-        sender: "chief",
-        content:
-          "Welcome to your local Creator Studio. Attach a video or folder below and tell me how to edit it, or ask Director to research an idea or write a script.",
-        model: "codex-cli/chatgpt-plus",
-        costUsd: 0,
-        createdAt: now,
-      },
-    ],
+    cards: [],
+    leads: [],
+    messages: [],
     costLogs: [],
     videoJobs: [],
     alerts: [],
