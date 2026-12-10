@@ -108,8 +108,6 @@ const PROVIDER_MODELS: Record<
   ],
   "codex-cli": [
     { value: "default", label: "Auto (ChatGPT Plus Default)" },
-    { value: "gpt-5", label: "GPT-5" },
-    { value: "o4-mini", label: "o4-mini (Fast)" },
   ],
   "antigravity-cli": [
     { value: "default", label: "Auto (Antigravity Default)" },
@@ -358,6 +356,7 @@ export default function CreatorDashboard() {
   const [cliStatus, setCliStatus] = useState<{
     claude: boolean;
     codex: boolean;
+    codexModels?: { value: string; label: string }[];
     antigravity?: boolean;
     ffmpeg?: boolean;
     ytDlp?: boolean;
@@ -365,6 +364,13 @@ export default function CreatorDashboard() {
     python3?: boolean;
     platform?: string;
   } | null>(null);
+  const providerModels = {
+    ...PROVIDER_MODELS,
+    "codex-cli": [
+      ...PROVIDER_MODELS["codex-cli"],
+      ...(cliStatus?.codexModels ?? []),
+    ],
+  };
   const [checkingInbox, setCheckingInbox] = useState(false);
   const [simulatingAlert, setSimulatingAlert] = useState(false);
   const [hiddenAlertIds, setHiddenAlertIds] = useState<string[]>([]);
@@ -2586,6 +2592,11 @@ export default function CreatorDashboard() {
                       </button>
                     </div>
                   </div>
+                  {cliStatus?.codex && !cliStatus.codexModels?.length && (
+                    <p className="mt-3 text-xs text-secondary">
+                      Could not load Codex models. Use Auto or update the Codex CLI and select Recheck under Local Tools.
+                    </p>
+                  )}
                   <div className="mt-4 space-y-2.5">
                     {(Object.keys(AGENT_META) as AgentRole[]).map((role) => (
                       <div
@@ -2666,14 +2677,15 @@ export default function CreatorDashboard() {
                         </select>
                         <select
                           value={
-                            PROVIDER_MODELS[
+                            settingsDraft.roleModels[role].provider === "codex-cli" ||
+                            providerModels[
                               settingsDraft.roleModels[role].provider
                             ]?.some(
                               (m) =>
                                 m.value === settingsDraft.roleModels[role].model
                             )
                               ? settingsDraft.roleModels[role].model
-                              : PROVIDER_MODELS[
+                              : providerModels[
                                   settingsDraft.roleModels[role].provider
                                 ]?.[0]?.value ?? "default"
                           }
@@ -2691,8 +2703,16 @@ export default function CreatorDashboard() {
                           }
                           className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-surface)] px-2.5 py-1.5 text-xs text-primary sm:col-span-4"
                         >
+                          {settingsDraft.roleModels[role].provider === "codex-cli" &&
+                            !providerModels["codex-cli"].some(
+                              (m) => m.value === settingsDraft.roleModels[role].model
+                            ) && (
+                              <option value={settingsDraft.roleModels[role].model}>
+                                {settingsDraft.roleModels[role].model} (saved)
+                              </option>
+                            )}
                           {(
-                            PROVIDER_MODELS[
+                            providerModels[
                               settingsDraft.roleModels[role].provider
                             ] ?? [{ value: "default", label: "Auto" }]
                           ).map((m) => (

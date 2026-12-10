@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 
@@ -26,6 +27,45 @@ async function checkBinary(bin: string): Promise<boolean> {
   }
 }
 
+async function listCodexModels(): Promise<{ value: string; label: string }[]> {
+  try {
+    const { stdout } = await execFileAsync("codex", ["debug", "models"], {
+      cwd: tmpdir(),
+      env: {
+        PATH: EXTENDED_PATH,
+        HOME: process.env.HOME ?? "",
+        USER: process.env.USER ?? "",
+        LANG: process.env.LANG ?? "en_US.UTF-8",
+        TMPDIR: process.env.TMPDIR ?? tmpdir(),
+        NODE_ENV: "production",
+      },
+      timeout: 8000,
+    });
+    const catalog = JSON.parse(stdout) as {
+      models?: { slug?: unknown; display_name?: unknown; visibility?: unknown }[];
+    };
+    const models = new Map<string, string>();
+    for (const model of catalog.models ?? []) {
+      const { slug, display_name, visibility } = model;
+      if (
+        visibility === "list" &&
+        typeof slug === "string" &&
+        slug &&
+        slug !== "default" &&
+        !models.has(slug)
+      ) {
+        models.set(
+          slug,
+          typeof display_name === "string" && display_name ? display_name : slug
+        );
+      }
+    }
+    return Array.from(models, ([value, label]) => ({ value, label }));
+  } catch {
+    return [];
+  }
+}
+
 export const dynamic = "force-dynamic";
 
 export async function GET() {
@@ -44,6 +84,7 @@ export async function GET() {
   return NextResponse.json({
     claude,
     codex,
+    codexModels: codex ? await listCodexModels() : [],
     antigravity,
     ffmpeg,
     ytDlp,
