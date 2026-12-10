@@ -26,4 +26,4 @@ if (!/^[a-f0-9]{64}$/.test(token)) {
 }
 fs.chmodSync(file, 0o600);
 const port = process.env.PORT || "3000";
-console.log(`\n  Nextdraft sign-in link (keep it private):\n  http://127.0.0.1:${port}/?nd_token=${token}\n`);
+console.log(`\n  Nextdraft sign-in link (keep it private):\n  http://localhost:${port}/?nd_token=${token}\n`);

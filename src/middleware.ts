@@ -82,9 +82,27 @@ export function middleware(req: NextRequest) {
   const queryToken = searchParams.get(SESSION_QUERY_PARAM);
   if (!isApi && req.method === "GET" && queryToken) {
     if (!tokensMatch(queryToken, expected)) return signInRequired(false);
-    const clean = req.nextUrl.clone();
-    clean.searchParams.delete(SESSION_QUERY_PARAM);
-    const res = NextResponse.redirect(clean, 303);
+    // Not a 3xx: Next rewrites 127.0.0.1 to localhost in redirect URLs, and
+    // cookies for the two hosts are separate. A relative meta refresh keeps
+    // the browser on the host it used and drops the token from the URL.
+    const params = new URLSearchParams(searchParams);
+    params.delete(SESSION_QUERY_PARAM);
+    const qs = params.toString();
+    const target = `${req.nextUrl.pathname}${qs ? `?${qs}` : ""}`
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;");
+    const res = new NextResponse(
+      `<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=${target}"><title>Signing in…</title><p>Signing in to Nextdraft…</p>`,
+      {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store",
+          "content-security-policy": "default-src 'none'; frame-ancestors 'none'",
+        },
+      }
+    );
     res.cookies.set(SESSION_COOKIE, expected, {
       httpOnly: true,
       sameSite: "strict",
