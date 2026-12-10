@@ -20,7 +20,7 @@ Both runs used an isolated arm64 workspace on macOS 27.2.1 (26B131), Xcode 27.2 
 
 GitHub access through the connected account permitted commit and branch inspection. Local Git/CLI could not resolve GitHub, and the authenticated connector did not expose repository administration endpoints. Prior HTTP 403 administration results are recorded below. An Ownvero repository administrator must enable private vulnerability reporting, configure branch protection against force-pushes and deletions without mandatory unavailable CI, and update the description and topics if needed. The public prerelease and its archives were preserved. No stable tag, new release assets, signing or notarisation were performed.
 
-Repeat the open gates in an interactive, isolated Mac profile with functional loopback, WebKit and permitted provider sandboxes. Verify both applications together before retagging. Source release remains independent of Apple signing. Any consumer binary requires authorised Developer ID signing and notarisation.
+Repeat the open gates in an interactive, isolated Mac profile with functional loopback, WebKit and permitted provider sandboxes. Verify both applications together before creating a stable tag. Source release remains independent of Apple signing. Any consumer binary requires authorised Developer ID signing and notarisation.
 
 ## Release decision
 
