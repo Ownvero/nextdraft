@@ -132,10 +132,15 @@ export async function POST(req: NextRequest) {
 
     if (body.openInApp && format === "bangon" && bangOnAppPath) {
       try {
-        const targetToOpen = result.projectDir || result.filePath;
+        const targetToOpen = result.filePath || result.projectDir;
         await execFileAsync("open", ["-a", bangOnAppPath, targetToOpen], {
           timeout: 10_000,
         });
+        await execFileAsync(
+          "osascript",
+          ["-e", 'tell application id "com.bangon.editor" to activate'],
+          { timeout: 5_000 }
+        ).catch(() => {});
         openedInApp = true;
       } catch {
         openedInApp = false;

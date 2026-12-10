@@ -141,7 +141,9 @@ export default function ProjectExportBar({
             ) : (
               <ExternalLink className="h-3 w-3" />
             )}
-            Open in Bang On Pro
+            {exporting === "bangon:open"
+              ? "Opening Bang On Pro..."
+              : "Open in Bang On Pro"}
           </button>
         )}
       </div>
@@ -188,7 +190,9 @@ export default function ProjectExportBar({
           ) : (
             <ExternalLink className="h-3.5 w-3.5" />
           )}
-          Open directly in Bang On Pro
+          {exporting === "bangon:open"
+            ? "Opening Bang On Pro..."
+            : "Open directly in Bang On Pro"}
         </button>
       )}
     </div>

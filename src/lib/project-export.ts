@@ -988,6 +988,33 @@ export async function deriveSmartProjectTitle(params: {
   summary?: string;
   fallbackTitle?: string;
 }): Promise<{ title: string; transcript?: string }> {
+  const cachedTitlePath =
+    params.workDir && fs.existsSync(params.workDir)
+      ? path.join(params.workDir, "work", "export_title.txt")
+      : "";
+
+  if (cachedTitlePath && fs.existsSync(cachedTitlePath)) {
+    try {
+      const cached = sanitizeGeneratedTitle(
+        fs.readFileSync(cachedTitlePath, "utf-8")
+      );
+      if (cached && cached.length >= 3) {
+        return {
+          title: cached,
+          transcript: params.existingTranscript || undefined,
+        };
+      }
+    } catch {}
+  }
+
+  const saveCachedTitle = (title: string) => {
+    if (!cachedTitlePath || !title) return;
+    try {
+      fs.mkdirSync(path.dirname(cachedTitlePath), { recursive: true });
+      fs.writeFileSync(cachedTitlePath, title + "\n", "utf-8");
+    } catch {}
+  };
+
   let transcript = (params.existingTranscript || "").trim();
 
   if (!transcript && params.srtPath && fs.existsSync(params.srtPath)) {
@@ -1023,6 +1050,7 @@ export async function deriveSmartProjectTitle(params: {
       ]);
 
       if (llmTitle && llmTitle.length >= 3) {
+        saveCachedTitle(llmTitle);
         return { title: llmTitle, transcript: transcript || undefined };
       }
     } catch {
@@ -1031,6 +1059,7 @@ export async function deriveSmartProjectTitle(params: {
 
     const fallbackFromText = deterministicTitleFromText(sourceText);
     if (fallbackFromText && fallbackFromText.length >= 3) {
+      saveCachedTitle(fallbackFromText);
       return { title: fallbackFromText, transcript: transcript || undefined };
     }
   }
