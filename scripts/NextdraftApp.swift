@@ -16,7 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         }
         return "\(NSHomeDirectory())/nextdraft"
     }()
-    private let studioURL = URL(string: "http://localhost:3000")!
+    private let studioURL: URL = {
+        let configured = ProcessInfo.processInfo.environment["NEXTDRAFT_PORT"].flatMap { UInt16($0) }
+        let port = configured.flatMap { $0 > 0 ? $0 : nil } ?? 3000
+        return URL(string: "http://localhost:\(port)")!
+    }()
     private var serverProcess: Process?
     // Bumped on every startup attempt so stale polls/termination handlers from an
     // earlier attempt can't overwrite the current screen.
@@ -217,7 +221,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
 
         if let old = serverProcess, old.isRunning { old.terminate() }
 
-        // `exec` so the tracked process is npm itself, not a wrapper shell.
+        // Track Next directly so it can shut down its server child on SIGTERM.
         let proc = Process()
         proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
         proc.arguments = [
@@ -225,9 +229,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
             """
             export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
             umask 077
-            cd -- "$1" && [ ! -L "$2" ] && touch "$2" && chmod 600 "$2" && exec npm run dev > "$2" 2>&1
+            cd -- "$1" && [ ! -L "$2" ] && touch "$2" && chmod 600 "$2" &&
+                { node scripts/print-signin.mjs && exec node node_modules/next/dist/bin/next dev -H 127.0.0.1 -p "$3"; } > "$2" 2>&1
             """,
-            "Nextdraft", appRoot, logPath
+            "Nextdraft", appRoot, logPath, String(studioURL.port!)
         ]
         proc.terminationHandler = { [weak self] p in
             DispatchQueue.main.async {

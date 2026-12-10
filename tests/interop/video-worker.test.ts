@@ -85,8 +85,12 @@ describe("Cutter video worker", () => {
     expect(callArgs).toContain('default_permissions="cutter"');
     expect(callArgs).toContain('approval_policy="never"');
     expect(callArgs).toContain('permissions.cutter.network.enabled=false');
-    expect(callArgs.find((arg) => arg.startsWith("permissions.cutter.filesystem=")))
-      .toContain(`${JSON.stringify(job.workDir)}="write"`);
+    const filesystem = callArgs.find((arg) => arg.startsWith("permissions.cutter.filesystem="));
+    expect(filesystem).toContain(`${JSON.stringify(job.workDir)}="write"`);
+    if (process.platform === "darwin") {
+      expect(filesystem).toContain('"/opt/homebrew/Cellar"="read"');
+      expect(filesystem).toContain('"/opt/homebrew/opt"="read"');
+    }
     expect(replyMessage?.model).toBe("codex-cli/gpt-6.2-sol");
     expect(recoverInterruptedVideoJobs().videoJobs[0].status).toBe("running");
 

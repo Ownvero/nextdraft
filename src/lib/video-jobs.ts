@@ -288,6 +288,13 @@ function runtimeReads(): string[] {
   const home = AGENT_ENV.HOME;
   return [
     ...tools,
+    // Homebrew CLI shims load their libraries from opt and Cellar.
+    ...(process.platform === "darwin" ? [
+      "/opt/homebrew/opt",
+      "/opt/homebrew/Cellar",
+      "/usr/local/opt",
+      "/usr/local/Cellar",
+    ] : []),
     ...(home ? [
       path.join(home, ".agents", "skills"),
       path.join(home, ".codex", "skills"),

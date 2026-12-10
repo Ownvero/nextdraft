@@ -193,10 +193,10 @@ function framesToFcpxmlTime(frames: number, spec: FrameRateSpec): string {
 export function findBangOnProAppPath(): string | null {
   if (process.platform !== "darwin") return null;
   const candidates = [
-    "/Applications/Bang On Pro.app",
     path.join(os.homedir(), "Applications", "Bang On Pro.app"),
-    "/Applications/BangOn Pro.app",
+    "/Applications/Bang On Pro.app",
     path.join(os.homedir(), "Applications", "BangOn Pro.app"),
+    "/Applications/BangOn Pro.app",
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
