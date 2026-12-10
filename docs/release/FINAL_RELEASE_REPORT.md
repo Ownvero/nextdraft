@@ -1,5 +1,27 @@
 # NextDraft final release report
 
+## Native macOS verification — 10 December 2026
+
+**NO-GO for stable and binary release.** The published [v1.0.0-rc.1 source prerelease](https://github.com/Ownvero/nextdraft/releases/tag/v1.0.0-rc.1) remains the current release.
+
+The tested source was the GitHub release tarball for `0ddc9cbb46d8738cde0cf8d03de5b50a9c89c58c`. SHA-256 was `5c5bb38a7dd39902ceab7460a74ea78d5c939bc03f1278b896a070aa6da4573d`, matching the published checksum. Remote `main` at `e3d72b76951cfbe51df1f759765a3e438109d672` differed only in this report and its prerelease checksum file. No NextDraft product code changed during this run.
+
+Both runs used an isolated arm64 workspace on macOS 27.2.1 (26B131), Xcode 27.2 (27B52), Apple Swift 6.4.2, standalone Command Line Tools package 26.3, Node.js 24.21.0, npm 11.19.0, FFmpeg and FFprobe 9.0.1, whisper.cpp 1.9.5 with local GGML models present, Claude Code 2.1.332, and Codex CLI 0.172.0. No verified live provider calls, paid GPU rentals, GitHub Actions, or production project changes occurred. No valid code-signing identity was available.
+
+| Gate | Native result |
+|---|---|
+| Clean dependencies, type checking and production build | `npm ci --offline --ignore-scripts --no-audit --no-fund` installed 137 packages from the lockfile using the existing npm content cache. `npm run typecheck` and `NEXT_TELEMETRY_DISABLED=1 npm run build` passed. |
+| Test suite | `BOE_INTEROP_OUT=… npm test` passed 72 tests across 12 files, including update and rollback fixtures, render integrity, failed revision preservation, provider configuration and cancellation mocks, and the interchange fixture. The media-share suite failed during setup, so its six cases did not execute. Standalone Node and the production server both got `listen EPERM` on a fresh loopback port in the managed session. |
+| Native build and packaging | `bash scripts/build-mac-app.sh <isolated-app>` compiled the Cocoa/WebKit wrapper and produced the app bundle after redirecting Swift's module cache into the workspace. Plist validation passed with application ID `com.nextdraft.app`, minimum macOS 13.0, source version `1.0.0-rc.1` and bundle build `1.0.0fc1`. |
+| Launch, identity and session | Direct launch with an isolated profile exited with SIGABRT before UI evidence could be collected. The session denied loopback server startup. Cocoa/WebKit behavior, identity challenge before token transfer, automatic sign-in, production startup-log permissions, native shutdown and cleanup, and restart/persistence remain open. The running production installation was left alone. |
+| Video and AI | Local FFmpeg render and integrity regressions passed on synthetic media. Worker tests use test doubles. Live Claude and Codex editing and revision recovery on this Mac remain open. This managed session also refused nested `sandbox-exec`. No sandbox controls were changed. |
+| Interoperability | The exported fixture passed Bang On Pro's native Swift decoder test with linked media, video/audio placement, timed graphics, transcript cache, missing-media cases and original-file checks. Native discovery, GUI handoff, playback, editing and movie export remain open. |
+| Security and licensing | Gitleaks 8.30.1 found no secrets in the exact release archive. Existing MIT terms, notices and the CycloneDX 1.5 SBOM with 55 runtime entries were present. A fresh npm audit was attempted and failed to reach the registry. Earlier Linux audit evidence is retained below. |
+
+GitHub access through the connected account permitted commit and branch inspection. Local Git/CLI could not resolve GitHub, and the authenticated connector did not expose repository administration endpoints. Prior HTTP 403 administration results are recorded below. An Ownvero repository administrator must enable private vulnerability reporting, configure branch protection against force-pushes and deletions without mandatory unavailable CI, and update the description and topics if needed. The public prerelease and its archives were preserved. No stable tag, new release assets, signing or notarisation were performed.
+
+Repeat the open gates in an interactive, isolated Mac profile with functional loopback, WebKit and permitted provider sandboxes. Verify both applications together before retagging. Source release remains independent of Apple signing. Any consumer binary requires authorised Developer ID signing and notarisation.
+
 ## Release decision
 
 | Item | Result |
