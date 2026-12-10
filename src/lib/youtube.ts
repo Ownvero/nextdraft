@@ -1,4 +1,5 @@
 import { readDb } from "./store";
+import { scrubSecretsFromText } from "./redact";
 
 export interface YouTubeProfile {
   title: string;
@@ -176,8 +177,10 @@ export async function fetchLiveYouTubeData(): Promise<YouTubeSyncResult> {
       connected: true,
       handle,
       channelUrl,
-      error:
+      error: scrubSecretsFromText(
         err instanceof Error ? err.message : "Could not fetch YouTube stats",
+        db.settings
+      ),
     };
   }
 }

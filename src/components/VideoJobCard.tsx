@@ -76,6 +76,7 @@ export default function VideoJobCard({
         body: JSON.stringify({
           action: "revise",
           jobId: job.id,
+          cardId: job.cardId,
           prompt: revisionText.trim(),
         }),
       });
@@ -229,6 +230,11 @@ export default function VideoJobCard({
       {/* Finished Playable Video + Export Actions */}
       {videoUrl && !isRunning && (
         <div className="mt-3 space-y-3">
+          {job.status !== "completed" && (
+            <p className="text-xs text-secondary">
+              Previous successful render{job.outputVersion ? ` (v${job.outputVersion})` : ""}
+            </p>
+          )}
           <video
             key={videoUrl}
             src={videoUrl}
@@ -271,7 +277,7 @@ export default function VideoJobCard({
         </div>
       )}
 
-      {/* One-Line Revision Loop (Resumes Same Claude/HyperFrames Session) */}
+      {/* One-line revision loop */}
       {!isRunning && job.status !== "canceled" && (
         <form
           onSubmit={handleRevise}

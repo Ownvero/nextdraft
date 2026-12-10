@@ -25,8 +25,8 @@
 
 ## Why Nextdraft
 
-- **$0 extra AI cost.** Route agents through the subscriptions you already pay for: **Claude Pro** (`claude` CLI), **ChatGPT Plus** (`codex` CLI) or **Google Antigravity** (`agy` CLI). Or plug in API keys for **OpenRouter**, **Grok (xAI)**, **Gemini**, **Anthropic**, **OpenAI**, or run local **Ollama**.
-- **Local and private.** Your database, tokens, Brand Brain and videos stay on your machine and are git-ignored.
+- **Choose your AI provider.** Use a signed-in provider CLI, a hosted API key or a local Ollama model.
+- **Local-first workspace.** Your database, Brand Brain and video files are stored on your machine. Selected AI and social integrations can send the content needed for your request to those providers.
 - **One dashboard.** Live followers, recent posts and today's actions across every platform, in light and dark mode.
 
 ## What's Inside
@@ -44,14 +44,16 @@
 
 **Also included**
 
-- **First-run setup guide** that sets up your studio profile, AI engine, plain-English Brand Brain and social handles in about 2 minutes.
+- **First-run setup guide** for your studio profile, AI engine, Brand Brain and social handles.
 - **Viral Lab** for hook and angle research.
-- **1-click updates** from **Models → Software Updates** (or `./update.sh`) that never touch your data.
+- **Reviewable updates** from **Models → Software Updates** or `./update.sh` for Git installations.
 - **Native macOS app** (`Nextdraft.app`) so you can launch from Spotlight or the Dock.
 
 ## Quick Start
 
-Requires **Node.js 20+**.
+`1.0.0-rc.1` is a source release candidate. The browser studio has been verified locally on Linux. The updated macOS wrapper still needs a targeted native build and launch check.
+
+Use **Node.js 24 LTS** with its bundled npm. The locked dependencies support Node 22.12 or later within the 22 series, Node 24 and Node 26 or later. The desktop wrapper targets macOS 13 or later on Apple silicon or Intel. On macOS 13.0–13.4, use Node 22 because official Node 24 binaries require macOS 13.5 or later. The browser studio also runs on Linux with the local tools installed for the features you use.
 
 ```bash
 git clone https://github.com/Ownvero/nextdraft.git
@@ -60,7 +62,9 @@ cd nextdraft
 npm run dev
 ```
 
-`npm run dev` prints a private **sign-in link** (`http://localhost:3000/?nd_token=…`). Open it once; your browser keeps a session cookie and the token is removed from the address bar. Run `npm run signin` to print the link again. **Nextdraft.app signs in automatically.** The **Studio Setup Guide** walks you through your profile, AI engine, Brand Brain and channels.
+You can also unpack a versioned source archive from [Releases](https://github.com/Ownvero/nextdraft/releases), check its SHA-256 against the published checksums, then run `./setup.sh` and `npm run dev` in its directory. For a local production build, run `npm run build` followed by `npm start`.
+
+Open the private **sign-in link** printed by `npm run dev` or `npm start`. The browser receives a local session cookie and then removes the token from the address bar. Run `npm run signin` to print the link again. Nextdraft.app signs in automatically. The Studio Setup Guide walks you through your profile, AI engine, Brand Brain and channels.
 
 For API setup (Instagram, TikTok, X, Gmail and Telegram), see [docs/CONNECT_SOCIALS.md](docs/CONNECT_SOCIALS.md).
 
@@ -68,15 +72,17 @@ For API setup (Instagram, TikTok, X, Gmail and Telegram), see [docs/CONNECT_SOCI
 
 Pick a global preset or assign a different model per agent in **Models**.
 
-**$0 subscription CLIs**
+**Provider CLIs** use an eligible account or subscription and are subject to the provider's usage limits and terms. Select the signed-in account when you want to use plan allowance. Usage billed through an API key or other provider billing option follows that provider's rates.
 
 | Engine | Install |
 | --- | --- |
-| Claude Pro (`claude`) | `npm install -g @anthropic-ai/claude-code && claude login` |
-| ChatGPT Plus (`codex`) | `npm install -g @openai/codex && codex login` |
-| Google Antigravity (`agy`) | `curl -fsSL https://antigravity.google/cli/install.sh \| bash && agy` |
+| Claude Code (`claude`) | `npm install -g @anthropic-ai/claude-code && claude login` |
+| OpenAI Codex (`codex`) | `npm install -g @openai/codex && codex login` |
+| Google Antigravity (`agy`) | Follow [Google's CLI installation instructions](https://antigravity.google/cli). |
 
-**API keys and local models:** OpenRouter (one key for Claude, Grok, Gemini, GPT, DeepSeek), Grok (xAI), Google Gemini, Anthropic, OpenAI and local Ollama.
+Hosted API options include OpenRouter, Grok (xAI), Google Gemini, Anthropic and OpenAI. These use the selected provider's API pricing, which can be separate from a chat subscription. Ollama runs models locally and uses your machine's resources. Social plugins are optional and may require developer accounts, paid access or platform approvals. Nextdraft requires no hosted infrastructure.
+
+For Cutter, use Claude Code 2.1.314 or newer or Codex CLI 0.176.0 or newer. On macOS the worker uses the built-in sandbox. On Linux install `bubblewrap` and, for Claude Code, `socat`. Rendering commands run with networking disabled inside the job workspace. Provider sign-in and model requests still require network access.
 
 ## Video Project Export
 
@@ -88,11 +94,13 @@ From any project's **Video** tab (or any Cutter edit in chat), export editable t
 
 ## Optional Local Tools
 
-Needed for video editing, video inspection, Gmail watching and Instagram Reels upload. `./setup.sh` tells you which are missing.
+Install FFmpeg and FFprobe for video editing, inspection and export. Add `yt-dlp` for reference downloads, `whisper-cli` and a local Whisper model for transcription, Python 3 for the Gmail watcher, and `cloudflared` for local Instagram Reels publishing. AI-generated motion graphics can use HyperFrames installed separately. `./setup.sh` reports which tools it can find.
 
 ```bash
 brew install ffmpeg yt-dlp whisper-cpp python cloudflared
 ```
+
+Install HyperFrames and its local Chrome runtime dependencies before requesting HyperFrames renders. Cutter can use a preinstalled runtime from the local npm cache. Cache the Whisper model before running local transcription in Cutter.
 
 ## macOS Desktop App
 
@@ -102,44 +110,56 @@ With Xcode Command Line Tools installed, `./setup.sh` builds **Nextdraft.app** i
 ./scripts/build-mac-app.sh
 ```
 
-The web studio runs anywhere Node.js runs. Native Finder pickers, macOS notifications and the `.app` wrapper are macOS-only.
+The wrapper points to the source directory used to build it. Rebuild it after moving that directory. If Node comes from a version manager, make it available to a login shell or launch the browser studio from the terminal where Node is selected. Finder pickers, macOS notifications and the app wrapper require macOS. The source install builds the wrapper on your own machine.
 
 ## Keeping Up to Date
 
-When a new version ships to `Ownvero/nextdraft`, an **Update available** badge appears in the top bar.
+Git installations check the Ownvero `main` branch for updates. Stop active edits and keep a private backup of your workspace before upgrading.
 
-- **In the app:** **Models → Software Updates → Install Update**. You see the incoming commits and changed files (with a link to the full diff) and confirm before anything changes. Only a fast-forward of the exact commit you reviewed is applied, packages are installed from the lockfile with `npm ci --ignore-scripts`, and a failed install rolls back.
+- **In the app:** **Models → Software Updates → Install Update** shows the incoming changes with a link to the full diff. The updater applies the exact reviewed commit when it is a fast-forward and installs changed dependencies from the lockfile with lifecycle scripts disabled.
 - **In a terminal:** `./update.sh` shows the same summary and asks before applying.
+- **From an archive:** Verify and unpack the new archive in a separate directory. Quit Nextdraft and copy your `data/db.json`, `data/brain/`, `data/media/`, `data/video-jobs/` and local `.env.local` if present. Merge any edited personas and skills into the new copy. Keep referenced source footage at its existing path. Run `./setup.sh`, then launch the new copy and verify your projects before removing the old directory.
 
-Updates refuse to run if you have edited Nextdraft's tracked source files.
-
-Your `data/db.json`, `data/brain/*.md`, API keys and rendered videos are git-ignored and untouched by updates.
+The updater checks for tracked edits and refuses to overwrite ignored files. A dependency installation failure attempts to restore the prior commit and reinstall its dependencies. Follow the error message if either recovery step fails. Restart the studio after an update.
 
 ### Coming from AskLibz Studio?
 
-Nextdraft is the new name for AskLibz Studio. Your data carries over automatically: it reads your old backup and keeps your settings. After updating, run `./setup.sh` (or `./scripts/build-mac-app.sh`) once to install **Nextdraft.app**, then delete the old **AskLibz.app**. The old `github.com/Ownvero/asklibz-studio` URL redirects here.
+Update your existing checkout to keep its workspace. When a primary database is missing or damaged, Nextdraft can recover from a valid AskLibz backup at `~/Library/Application Support/AskLibz/db.backup.json`. Rebuild **Nextdraft.app**, verify your projects and settings, and then remove the old **AskLibz.app** if you no longer use it. Keep the source directory and backups until migration is confirmed.
+
+## Troubleshooting
+
+- **Sign-in required:** Run `npm run signin` in the same directory as the running studio. Use its private link in the same browser where you will use the app. `localhost` and `127.0.0.1` have separate cookies.
+- **Desktop app cannot start:** Confirm your source folder still exists, `npm ci` succeeds and Node is visible in a macOS login shell. If another app is using port `3000`, close it first. The local `nextdraft-server.log` can help diagnose startup. Keep this log private and remove personal details from any excerpt you share.
+- **Editing or export fails:** Confirm FFmpeg and FFprobe are installed on your PATH, original footage is readable at its saved location and the workstation has space for intermediate files. If the Cutter CLI fails, check the provider sign-in and follow its sandbox setup requirements.
+- **Update interrupted:** Quit the studio and ensure no updater or npm install is still running. Check `git status` and `git log -1`, then run `npm ci --ignore-scripts` for the current commit. If a stale update lock still prevents retries, remove only the empty directory at the path printed by `git rev-parse --git-path nextdraft-update.lock`.
+
+## Uninstall
+
+Quit the studio and remove `Nextdraft.app` from `/Applications` or `~/Applications` if installed. To remove the local installation, move the checkout or archive directory to Trash after saving any projects, media, credentials and custom prompts you want to keep. To remove Nextdraft's recovery copies as well, separately remove `~/Library/Application Support/Nextdraft` after verifying your backup. If you connected provider accounts, revoke Nextdraft-specific keys, app passwords and OAuth access with those providers as appropriate.
 
 ## Privacy & Security
 
-- Binds to `127.0.0.1` only (not exposed to your Wi-Fi/LAN). [src/middleware.ts](src/middleware.ts) requires a local session (token in `data/.session-token`, owner-only) for every page and API, and enforces localhost Host plus same-origin checks.
-- API keys and tokens are never sent back to the browser: the settings and state APIs return masked values only. `data/` is created owner-only (`0700`/`0600`).
-- Files are only read from paths that pass real-path, extension and file-signature checks; hidden and `Library` folders can't be used as footage folders.
-- Instagram Reels publishing shares exactly one video file through a separate, temporary server (max 30 minutes); the studio itself is never exposed through the tunnel.
-- AI CLI agents run with tool allowlists and a minimal environment, never with permission-bypass flags; the video agent has read-only access to your footage and a 45-minute limit.
-- If `db.json` is damaged it is quarantined and restored from the backup; Nextdraft never silently replaces your data with a blank studio.
+- The studio binds to `127.0.0.1`. A local session protects studio pages and APIs. The macOS wrapper verifies the local studio before passing its session token. TikTok OAuth callbacks require their own one-time state, and the wrapper's identity check returns a challenge signature.
+- API keys and OAuth credentials saved in Settings are stored in `data/db.json` and its recovery backups with owner-only file permissions. State and settings APIs mask configured keys and omit OAuth secrets. The local session token is stored separately in `data/.session-token`. Provider CLIs manage their own sign-in files.
+- The media API checks resolved paths and supported file signatures. Keep originals at their referenced paths when you open a project in another editor.
+- Local Instagram Reels publishing gives Instagram a scoped link to one chosen video through a separate tunnel for up to 30 minutes.
+- CLI and API integrations send the prompts and selected project context needed for your request to the configured provider. Social and email integrations contact their platforms when you enable them.
+- Nextdraft quarantines an unreadable database and restores a valid backup when one exists. With no valid backup, the app reports that recovery is needed.
 - Report security issues privately: see [SECURITY.md](SECURITY.md).
 - `data/db.json`, `data/brain/*.md`, `data/media/` and `data/video-jobs/` are git-ignored.
-- A recovery copy of your database (mode `0600`) is kept at `~/Library/Application Support/Nextdraft/db.backup.json`, so re-cloning doesn't wipe your data. Delete that folder too for a full uninstall.
-- Fresh clones start `data/brain/` from the clean templates in `data/brain-templates/`.
+- The user home directory holds a recovery database at `~/Library/Application Support/Nextdraft/db.backup.json`, including on Linux. A fresh install with no existing backup starts with an empty workspace and generic Brand Brain templates.
 
 ## Known Limitations
 
-- Credentials are stored in `data/db.json` with owner-only permissions, not yet in the macOS Keychain.
+- The database and recovery files use filesystem permissions for credential protection. They contain readable credentials for users who can access those files.
 - Instagram Reels publishing from a local file requires `cloudflared`.
+- Provider model availability, CLI entitlements, social APIs and publishing approvals depend on your provider account.
+- Install the external editor separately for editable exports. Keep source media accessible so it can be relinked or read by that editor.
+- Each Cutter revision starts in a fresh workspace with the saved project context and assets. If a revision fails, the previous verified output remains available.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE), [third-party notices](THIRD_PARTY_NOTICES.md), [SBOM](sbom.cdx.json) and the [changelog](CHANGELOG.md).
 
 ---
 

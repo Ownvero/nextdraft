@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { buildTikTokAuthUrl, fetchLiveTikTokData } from "@/lib/tiktok";
+import { scrubCurrentSecrets } from "@/lib/server-redact";
 
 export const runtime = "nodejs";
 
@@ -18,7 +19,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (err) {
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : "TikTok auth error" },
+      { error: scrubCurrentSecrets(err instanceof Error ? err.message : "TikTok auth error") },
       { status: 400 }
     );
   }

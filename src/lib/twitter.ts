@@ -1,4 +1,5 @@
 import { readDb } from "./store";
+import { createSecretScrubber } from "./redact";
 
 export interface TwitterProfile {
   id: string;
@@ -45,6 +46,7 @@ export async function fetchLiveTwitterData(): Promise<TwitterSyncResult> {
     };
   }
 
+  const scrub = createSecretScrubber(db.settings);
   try {
     const userRes = await fetch(
       `https://api.x.com/2/users/by/username/${encodeURIComponent(
@@ -77,7 +79,7 @@ export async function fetchLiveTwitterData(): Promise<TwitterSyncResult> {
         connected: true,
         handle,
         tweets: [],
-        error: userJson.detail || userJson.title || `X API HTTP ${userRes.status}`,
+        error: scrub(userJson.detail || userJson.title || `X API HTTP ${userRes.status}`),
       };
     }
 
@@ -141,7 +143,7 @@ export async function fetchLiveTwitterData(): Promise<TwitterSyncResult> {
       connected: true,
       handle,
       tweets: [],
-      error: err instanceof Error ? err.message : "Could not reach X API",
+      error: scrub(err instanceof Error ? err.message : "Could not reach X API"),
     };
   }
 }

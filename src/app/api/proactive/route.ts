@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readDb, writeDb } from "@/lib/store";
+import { redactSettings } from "@/lib/redact";
+import { scrubCurrentSecrets } from "@/lib/server-redact";
 import {
   ensureProactiveWatcherStarted,
   runProactiveCheckNow,
@@ -14,7 +16,7 @@ export async function GET() {
   const db = readDb();
   return NextResponse.json({
     alerts: db.alerts,
-    proactive: db.settings.proactive,
+    proactive: redactSettings(db.settings).proactive,
   });
 }
 
@@ -102,6 +104,6 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Unknown action" }, { status: 400 });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Proactive action failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: scrubCurrentSecrets(message) }, { status: 500 });
   }
 }

@@ -1,4 +1,5 @@
 import Cocoa
+import CryptoKit
 import WebKit
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
@@ -166,17 +167,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     @objc private func goHome() {
-        webView.load(URLRequest(url: signedInURL()))
+        ensureServerAndLoad()
     }
 
     /// The studio requires a local session. The server keeps its secret in
     /// data/.session-token (0600); hand it over once so the server can set an
     /// HttpOnly cookie, then the token is stripped from the URL.
-    private func signedInURL() -> URL {
+    private func sessionToken() -> String? {
         let tokenPath = "\(appRoot)/data/.session-token"
-        guard let raw = try? String(contentsOfFile: tokenPath, encoding: .utf8) else { return studioURL }
+        guard let raw = try? String(contentsOfFile: tokenPath, encoding: .utf8) else { return nil }
         let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard token.count == 64, token.allSatisfy({ $0.isHexDigit }) else { return studioURL }
+        guard token.count == 64, token.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return token
+    }
+
+    private func signedInURL() -> URL {
+        guard let token = sessionToken() else { return studioURL }
         var comps = URLComponents(url: studioURL, resolvingAgainstBaseURL: false)!
         comps.queryItems = [URLQueryItem(name: "nd_token", value: token)]
         return comps.url ?? studioURL
@@ -216,7 +222,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         proc.executableURL = URL(fileURLWithPath: "/bin/zsh")
         proc.arguments = [
             "-lc",
-            "export PATH=\"/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH\"; umask 077; cd \"\(appRoot)\" && exec npm run dev > \"\(logPath)\" 2>&1"
+            """
+            export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
+            umask 077
+            cd -- "$1" && [ ! -L "$2" ] && touch "$2" && chmod 600 "$2" && exec npm run dev > "$2" 2>&1
+            """,
+            "Nextdraft", appRoot, logPath
         ]
         proc.terminationHandler = { [weak self] p in
             DispatchQueue.main.async {
@@ -326,11 +337,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     private func checkServerReady(completion: @escaping (Bool) -> Void) {
-        var req = URLRequest(url: studioURL)
+        guard let token = sessionToken() else {
+            completion(false)
+            return
+        }
+        let challenge = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
+        let key = SymmetricKey(data: Data(token.utf8))
+        let proof = HMAC<SHA256>.authenticationCode(for: Data("nextdraft-wrapper-probe:\(challenge)".utf8), using: key)
+        let expected = proof.map { String(format: "%02x", $0) }.joined()
+        var components = URLComponents(url: studioURL, resolvingAgainstBaseURL: false)!
+        components.path = "/api/session/probe"
+        components.queryItems = [URLQueryItem(name: "challenge", value: challenge)]
+        let probeURL = components.url!
+        var req = URLRequest(url: probeURL, cachePolicy: .reloadIgnoringLocalCacheData)
+        req.httpShouldHandleCookies = false
         req.timeoutInterval = 1.5
         URLSession.shared.dataTask(with: req) { _, resp, _ in
-            let ok = (resp as? HTTPURLResponse) != nil
-            completion(ok)
+            guard let response = resp as? HTTPURLResponse, response.statusCode == 200, response.url == probeURL else {
+                completion(false)
+                return
+            }
+            completion(response.value(forHTTPHeaderField: "x-nextdraft-wrapper-proof") == expected)
         }.resume()
     }
 

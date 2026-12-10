@@ -890,6 +890,7 @@ export default function CreatorDashboard() {
         body: JSON.stringify({
           action: "revise",
           jobId: job.id,
+          cardId: activeCard?.id,
           prompt: inspectorRevision.trim(),
           postToChat: true,
         }),
@@ -913,7 +914,7 @@ export default function CreatorDashboard() {
       const res = await fetch("/api/video-jobs", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "retry", jobId: job.id }),
+        body: JSON.stringify({ action: "retry", jobId: job.id, cardId: activeCard?.id }),
       });
       const body = await res.json();
       if (!res.ok) throw new Error(body.error || "Could not retry the edit.");
@@ -2708,9 +2709,9 @@ export default function CreatorDashboard() {
                           }}
                           className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-surface)] px-2.5 py-1.5 text-xs text-primary sm:col-span-4"
                         >
-                          <option value="claude-cli">Claude Pro CLI ($0)</option>
-                          <option value="codex-cli">ChatGPT Plus CLI ($0)</option>
-                          <option value="antigravity-cli">Antigravity CLI ($0)</option>
+                          <option value="claude-cli">Claude Code CLI</option>
+                          <option value="codex-cli">Codex CLI</option>
+                          <option value="antigravity-cli">Antigravity CLI</option>
                           <option value="openrouter">OpenRouter (All Models)</option>
                           <option value="grok">Grok (xAI API)</option>
                           <option value="gemini">Google Gemini</option>

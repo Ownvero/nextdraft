@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { NextRequest } from "next/server";
 import { beforeAll, describe, expect, it } from "vitest";
 import { sandbox } from "../helpers";
 
@@ -25,5 +26,24 @@ describe("local session token", () => {
     expect(session.tokensMatch("", t)).toBe(false);
     expect(session.tokensMatch(null, t)).toBe(false);
     expect(session.tokensMatch("A".repeat(64), t)).toBe(false);
+  });
+
+  it("lets the wrapper verify its own server without sending or receiving a session token", async () => {
+    const { middleware } = await import("@/middleware");
+    const challenge = "0123456789abcdef0123456789abcdef";
+    const url = `http://localhost:3000/api/session/probe?challenge=${challenge}`;
+    const response = middleware(new NextRequest(url, { headers: { host: "localhost:3000" } }));
+    const token = session.getOrCreateSessionToken(root);
+    const proof = response.headers.get("x-nextdraft-wrapper-proof");
+    expect(response.status).toBe(200);
+    expect(proof).toBe(session.makeWrapperProof(token, challenge));
+    expect(proof).not.toBe(token);
+    expect(proof).not.toBe(session.makeWrapperProof(token, "a".repeat(32)));
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(await response.text()).toBe("");
+    expect(response.headers.has("set-cookie")).toBe(false);
+    const invalid = middleware(new NextRequest("http://localhost:3000/api/session/probe", { headers: { host: "localhost:3000" } }));
+    expect(invalid.status).toBe(400);
+    expect(invalid.headers.has("x-nextdraft-wrapper-proof")).toBe(false);
   });
 });

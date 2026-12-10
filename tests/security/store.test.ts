@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { sandbox } from "../helpers";
 
 let root = "";
@@ -65,5 +65,73 @@ describe("Postiz removal", () => {
     const onDisk = fs.readFileSync(dbPath(), "utf-8");
     expect(onDisk).not.toContain("FAKE-POSTIZ-KEY-VALUE");
     expect(onDisk).not.toContain("postiz");
+  });
+});
+
+describe("provider updates", () => {
+  it("commits a completed authorization without overwriting a simultaneous project update", async () => {
+    const { exchangeTikTokCode } = await import("@/lib/tiktok");
+    store.updateDb((db) => {
+      Object.assign(db.settings.plugins.tiktok, {
+        clientKey: "test-client",
+        clientSecret: "test-client-secret",
+        oauthState: "test-state",
+        codeVerifier: "test-verifier",
+      });
+      return true;
+    });
+    const provider = vi.fn<typeof fetch>().mockImplementation(() => {
+      store.updateDb((db) => {
+        db.cards.push({ id: "concurrent-card", title: "Concurrent edit" } as never);
+        return true;
+      });
+      return Promise.resolve(Response.json({ access_token: "test-new-access" }));
+    });
+    vi.stubGlobal("fetch", provider);
+    try {
+      await expect(exchangeTikTokCode("test-code", "test-state")).resolves.toEqual({ ok: true });
+      const db = store.readDb();
+      expect(db.cards.map((card) => card.id)).toContain("concurrent-card");
+      expect(db.settings.plugins.tiktok.accessToken).toBe("test-new-access");
+      expect(db.settings.plugins.tiktok.codeVerifier).toBeUndefined();
+      await expect(exchangeTikTokCode("test-code", "test-state")).resolves.toMatchObject({ ok: false });
+      expect(provider).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("coalesces parallel refreshes and keeps a newer connection", async () => {
+    const { getValidTikTokAccessToken } = await import("@/lib/tiktok");
+    store.updateDb((db) => {
+      Object.assign(db.settings.plugins.tiktok, {
+        clientKey: "test-client",
+        clientSecret: "test-client-secret",
+        accessToken: "test-old-access",
+        refreshToken: "test-old-refresh",
+        expiresAt: Date.now(),
+      });
+      return true;
+    });
+    let completeRefresh!: (response: Response) => void;
+    const outgoing = new Promise<Response>((resolve) => { completeRefresh = resolve; });
+    const provider = vi.fn<typeof fetch>().mockReturnValue(outgoing);
+    vi.stubGlobal("fetch", provider);
+    try {
+      const firstRefresh = getValidTikTokAccessToken();
+      const secondRefresh = getValidTikTokAccessToken();
+      store.updateDb((db) => {
+        db.settings.plugins.tiktok.accessToken = "test-newer-access";
+        return true;
+      });
+      completeRefresh(Response.json({ access_token: "test-stale-access" }));
+      await expect(Promise.all([firstRefresh, secondRefresh])).resolves.toEqual([
+        "test-newer-access", "test-newer-access",
+      ]);
+      expect(provider).toHaveBeenCalledTimes(1);
+      expect(store.readDb().settings.plugins.tiktok.accessToken).toBe("test-newer-access");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

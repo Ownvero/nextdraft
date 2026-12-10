@@ -2,7 +2,8 @@ import type { AgentRole } from "./types";
 
 type ChatIntent =
   | { action: "chat"; role: AgentRole }
-  | { action: "create" | "revise" | "retry"; role: "editor" };
+  | { action: "create" | "retry"; role: "editor" }
+  | { action: "revise"; role: "editor"; handoffFromDirector: boolean };
 
 const MENTIONED_ROLES: Partial<Record<string, AgentRole>> = {
   director: "chief",
@@ -24,6 +25,9 @@ const REFERS_TO_VIDEO_CONTENT = /\b(?:(?:in|from|into|out of) (?:the|this|my) (?
 const DIRECT_OUTREACH = /^(?:(?:draft|write|create|send|prepare|help me (?:draft|write|pitch))\s+(?:me\s+)?(?:(?:an?|the|my|outreach)\s+)?(?:[\w-]+\s+){0,4}(?:pitch|outreach email|sponsor proposal|brand deal email|partnership email)\b|(?:find|look for|check|search|review|follow up on|respond to|reply to)\b[^.!?\n]{0,90}\b(?:sponsors?|sponsorships?|brand deals?|brand partnerships?|outreach leads?|inbox)\b|pitch\s+(?!in\b))/i;
 const DIRECT_SCRIPT = /^(?:write|draft|outline|rewrite|revise|update|edit|create|brainstorm)\s+(?:me\s+)?(?:\w+\s+){0,4}(?:scripts?|hooks?|video ideas?)\b/i;
 const DIRECT_RESEARCH = /^(?:research|find|look up|compare)\b[^.!?\n]{0,85}\b(?:trends?|competitors?|outliers?|creators?|formats?|ideas?)\b/i;
+const INFORMATION_REQUEST = /^(?:(?:why|what|when|where|who|how|did|do|does|is|are|has|have|was|were|will|can|could|would|should)\b|(?:tell me|explain|show me|describe|summarize|suggest|recommend|i wonder|i (?:just )?(?:need|want) to know|check (?:if|whether|that)|don['’]t|no need to)\b)/i;
+const PLAN_REQUEST = /^(?:create|make|write|draft|give me|prepare|outline|generate)\b[^.!?\n]{0,95}\b(?:plan|checklist|instructions|guide|summary|report|notes|advice|suggestions)\b/i;
+const ACTION_REQUEST = /^(?:apply|edit|revise|re-edit|redo|remake|re-render|recut|render|create|start|keep|show|remove|restore|cut|trim|crop|zoom|fix|change|add|move|replace|bring|put|include|make|use|swap|speed|slow|retry|restart)\b/i;
 
 export function routeProjectChat(params: {
   prompt: string;
@@ -41,21 +45,33 @@ export function routeProjectChat(params: {
     ? MENTIONED_ROLES[name] : undefined;
   const explicitRole = role && role !== "chief" ? role : addressedRole;
   const request = (addressedRole && mention ? prompt.slice(mention[0].length) : prompt)
-    .replace(/^[\s,:]*(?:(?:can|could|would) you\s+)?(?:please\s+)?/i, "");
-
-  if (hasFootage) return { action: "create", role: "editor" };
-  if (explicitRole && explicitRole !== "editor") return { action: "chat", role: explicitRole };
+    .replace(/^[\s,:]*(?:please\s+)?(?:(?:can|could|would) you\s+)?(?:please\s+)?/i, "");
 
   const hasReviewContext = REVIEW_CONTEXT.test(request);
+  const containsEditRequest = ACTION_REQUEST.test(request) ||
+    /[,;]\s*(?:(?:can|could|would) you\s+)?(?:please\s+)?(?:trim|remove|add|cut|fix|shorten|move|replace|restore|keep)\b/i.test(request);
   const isQuestion =
-    /^(?:why|what|when|where|who|how|did|do|is|are|has|have|was|were|will|check (?:if|whether)|tell me|explain|show me (?:what|where|the (?:latest|current|final) (?:video|cut|render)))\b/i.test(request) ||
-    (/\?$/.test(request) && !hasReviewContext &&
-      !/^(?:revise|re-edit|redo|remake|re-render|render|keep|show|remove|cut|trim|crop|zoom|fix|change|add|move|replace|bring|put|include|make|use|swap|speed|slow|retry|restart)\b/i.test(request));
+    INFORMATION_REQUEST.test(request) || PLAN_REQUEST.test(request) ||
+    (request.endsWith("?") && !containsEditRequest);
   const explicitlyNewVideo = /^(?:create|start|make|edit|render)\s+(?:me\s+)?(?:a\s+)?(?:new|another|separate)\s+(?:video|edit|cut)\b/i.test(request);
   const outreachRequest = DIRECT_OUTREACH.test(request) &&
     !(hasProjectVideo && REFERS_TO_VIDEO_CONTENT.test(request));
+  const directScriptRequest = DIRECT_SCRIPT.test(request) && !REFERS_TO_VIDEO_CONTENT.test(request);
 
-  if (hasProjectVideo && !isQuestion) {
+  if (explicitRole && explicitRole !== "chief" && explicitRole !== "editor") {
+    return { action: "chat", role: explicitRole };
+  }
+  if (isQuestion) return { action: "chat", role: explicitRole ?? "chief" };
+
+  if (explicitRole === "editor" && (outreachRequest || directScriptRequest || DIRECT_RESEARCH.test(request))) {
+    return { action: "chat", role: "editor" };
+  }
+  if (explicitRole !== "chief" && explicitRole !== "editor") {
+    if (outreachRequest) return { action: "chat", role: "outreach" };
+    if (directScriptRequest) return { action: "chat", role: "scriptwriter" };
+  }
+  if (hasFootage) return { action: "create", role: "editor" };
+  if (hasProjectVideo) {
     if (RETRY.test(request) && !hasReference) return { action: "retry", role: "editor" };
     if (explicitlyNewVideo) return { action: "create", role: "editor" };
     const isVideoFeedback =
@@ -63,24 +79,19 @@ export function routeProjectChat(params: {
       /^(?:re-?render|render v\d+|revise|recut)\b/i.test(request) ||
       /^(?:make (?:it|this) (?:snappier|punchier|shorter|longer|quieter|louder|less rushed)|fix it)\b/i.test(request) ||
       (EDIT_REQUEST.test(request) && EDIT_SUBJECT.test(request));
-    // A direct request about a script or research can still use those agents
-    // inside a video project. A mention of those topics in a note cannot.
-    if (outreachRequest) return { action: "chat", role: "outreach" };
-    if (DIRECT_SCRIPT.test(request) && !REFERS_TO_VIDEO_CONTENT.test(request)) {
-      return { action: "chat", role: "scriptwriter" };
+    if (isVideoFeedback || hasReference) {
+      return { action: "revise", role: "editor", handoffFromDirector: explicitRole !== "editor" };
     }
-    if (isVideoFeedback || hasReference) return { action: "revise", role: "editor" };
-    if (DIRECT_RESEARCH.test(request)) return { action: "chat", role: "researcher" };
+    if (!explicitRole && DIRECT_RESEARCH.test(request)) return { action: "chat", role: "researcher" };
   }
 
   if (hasReference && !hasProjectVideo) return { action: "create", role: "editor" };
   if (explicitRole === "editor") {
-    return !hasProjectVideo && /\b(?:edit|render|create|make|replicate|clone|animate|intro|reel|short|video|hyperframes)\b/i.test(request) && !isQuestion
+    return !hasProjectVideo && /^(?:edit|render|create|make|replicate|clone|animate)\b/i.test(request) && /\b(?:edit|cut|clip|intro|reel|short|video|animation|hyperframes)\b/i.test(request)
       ? { action: "create", role: "editor" }
       : { action: "chat", role: "editor" };
   }
-  if (outreachRequest) return { action: "chat", role: "outreach" };
-  if (hasProjectVideo) return { action: "chat", role: "chief" };
+  if (hasProjectVideo || explicitRole === "chief") return { action: "chat", role: "chief" };
   if (/\b(?:script|scripts|hook|hooks|caption|captions|write a video)\b/i.test(request)) {
     return { action: "chat", role: "scriptwriter" };
   }

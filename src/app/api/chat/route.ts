@@ -1,16 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runAgentTurn } from "@/lib/agents";
 import { routeProjectChat } from "@/lib/chat-routing";
+import { redactVideoJob } from "@/lib/redact";
 import { resolveSafeFile, UnsafePathError } from "@/lib/safe-paths";
+import { scrubCurrentSecrets } from "@/lib/server-redact";
 import { readDb, writeDb } from "@/lib/store";
 import {
-  recoverInterruptedVideoJobs,
   retryAutonomousVideoJob,
   reviseAutonomousVideoJob,
   startAutonomousVideoJob,
   VideoJobBusyError,
 } from "@/lib/video-jobs";
 import type { AgentRole } from "@/lib/types";
+
+const CHAT_ROLES = new Set<AgentRole>(["chief", "editor", "researcher", "scriptwriter", "outreach"]);
 
 function extractSocialVideoUrl(text: string): string | undefined {
   const match = text.match(
@@ -31,16 +34,23 @@ export async function POST(req: NextRequest) {
         referenceUrl?: string;
       };
     };
-    const prompt = body.prompt?.trim();
+    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
     if (!prompt) {
       return NextResponse.json({ error: "Prompt is required" }, { status: 400 });
     }
+    if (body.role !== undefined && !CHAT_ROLES.has(body.role)) {
+      return NextResponse.json({ error: "Unknown chat agent" }, { status: 400 });
+    }
 
+    const db = readDb();
+    if (body.cardId !== undefined && !db.cards.some((card) => card.id === body.cardId)) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
     const inlineUrl = extractSocialVideoUrl(prompt);
     const resolvedRefUrl = body.attachments?.referenceUrl || inlineUrl;
 
     const projectJob = body.cardId
-      ? recoverInterruptedVideoJobs().videoJobs.find((j) => j.cardId === body.cardId)
+      ? db.videoJobs.find((j) => j.cardId === body.cardId)
       : undefined;
     const intent = routeProjectChat({
       prompt,
@@ -51,20 +61,21 @@ export async function POST(req: NextRequest) {
     });
 
     if (intent.action === "retry" && projectJob) {
-      const result = await retryAutonomousVideoJob(projectJob.id);
-      return NextResponse.json({ routedTo: "editor", videoJob: result.job });
+      const result = await retryAutonomousVideoJob(projectJob.id, body.cardId);
+      return NextResponse.json({ routedTo: "editor", videoJob: redactVideoJob(result.job, db.settings) });
     }
 
     if (intent.action === "revise" && projectJob) {
       const job = reviseAutonomousVideoJob(projectJob.id, prompt, {
+        expectedCardId: body.cardId,
         referenceUrl: resolvedRefUrl,
         referencePath: body.attachments?.referencePath
           ? resolveSafeFile(body.attachments.referencePath, ["video"])
           : undefined,
         postToChat: true,
-        handoffFromDirector: true,
+        handoffFromDirector: intent.handoffFromDirector,
       });
-      return NextResponse.json({ routedTo: "editor", videoJob: job });
+      return NextResponse.json({ routedTo: "editor", videoJob: redactVideoJob(job, db.settings) });
     }
 
     if (intent.action === "create") {
@@ -78,7 +89,7 @@ export async function POST(req: NextRequest) {
       });
       return NextResponse.json({
         routedTo: "editor",
-        videoJob: jobRes.job,
+        videoJob: redactVideoJob(jobRes.job, db.settings),
         userMessage: jobRes.userMessage,
         replyMessage: jobRes.replyMessage,
       });
@@ -90,7 +101,7 @@ export async function POST(req: NextRequest) {
     const message = err instanceof Error ? err.message : "Agent run failed";
     const status = err instanceof VideoJobBusyError ? 409
       : err instanceof UnsafePathError ? err.status : 500;
-    return NextResponse.json({ error: message }, { status });
+    return NextResponse.json({ error: scrubCurrentSecrets(message) }, { status });
   }
 }
 

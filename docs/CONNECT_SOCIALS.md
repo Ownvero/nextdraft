@@ -1,6 +1,6 @@
 # Connecting Social Accounts & Plugins
 
-All credentials stay 100% local in `data/db.json` (git-ignored). Every plugin is optional; connect only what you use.
+Credentials entered in Plugins are stored in `data/db.json` and its local recovery backups. Enabled plugins send credentials and request data to their respective providers as needed. Every plugin is optional. Provider plans, developer permissions and publishing approvals vary by account.
 
 ---
 
@@ -64,8 +64,8 @@ TikTok requires a developer Sandbox app for personal local dashboards.
 
 ---
 
-## 6. Uploading Videos from the Publish Tab
+## 7. Uploading Videos from the Publish Tab
 
 - **Direct to TikTok Drafts**: Add the **Content Posting API** product and `video.upload` scope to your TikTok Sandbox app, reconnect TikTok in **Plugins**, then click **Send MP4 to TikTok Drafts** in **Publish**.
-- **Direct Instagram Reels**: Install `cloudflared` once (`brew install cloudflared`), attach any local `.mp4` in **Publish**, and click **Publish MP4 to Instagram Reels**. The app opens a private temporary HTTPS link for that single video, waits for Instagram to pull and publish the Reel, then closes the tunnel immediately.
+- **Direct Instagram Reels**: Install `cloudflared` once (`brew install cloudflared`), attach a local `.mp4` in **Publish**, and click **Publish MP4 to Instagram Reels**. The app opens a temporary HTTPS link for the selected video so Instagram can fetch it. Keep the link private while the tunnel is active.
 

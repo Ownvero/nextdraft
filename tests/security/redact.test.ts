@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { isMasked, redactSettings, sanitizeSettingsPatch, scrubSecretsFromText } from "@/lib/redact";
-import type { SettingsConfig } from "@/lib/types";
+import { describe, expect, it, vi } from "vitest";
+import { isMasked, redactSettings, redactVideoJob, sanitizeSettingsPatch, scrubSecretsFromText } from "@/lib/redact";
+import type { SettingsConfig, VideoJob } from "@/lib/types";
 
 const SECRET = "FAKE-TEST-VALUE-not-a-real-credential-SECRET";
 
@@ -68,6 +68,40 @@ describe("credential redaction", () => {
   });
 
   it("scrubs known secrets from free text", () => {
-    expect(scrubSecretsFromText(`error token=${SECRET}`, settings())).not.toContain(SECRET);
+    expect(scrubSecretsFromText(`error token=${SECRET}`, settings())).toBe("error token=[redacted]");
+  });
+
+  it("scrubs environment credentials, including encoded values in provider errors", () => {
+    const credential = "FAKE TEST+/KEY";
+    vi.stubEnv("OPENAI_API_KEY", credential);
+    try {
+      const formValue = new URLSearchParams({ token: credential }).toString().slice("token=".length);
+      const encoded = encodeURIComponent(credential);
+      const message = `Request rejected for ${formValue}, credential=${encoded}.`;
+      expect(scrubSecretsFromText(message)).toBe("Request rejected for [redacted], credential=[redacted].");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps error JSON readable while scrubbing recognizable token fields", () => {
+    const log = JSON.stringify({ error: "HTTP 401", access_token: SECRET });
+    expect(JSON.parse(scrubSecretsFromText(log))).toEqual({ error: "HTTP 401", access_token: "[redacted]" });
+    expect(scrubSecretsFromText(`GET /?nd_token=${SECRET} 200`)).toBe("GET /?nd_token=[redacted] 200");
+  });
+
+  it("omits resumable worker sessions and redacts legacy job diagnostics without changing stored data", () => {
+    const workerSession = "FAKE-WORKER-SESSION";
+    const job = {
+      claudeSessionId: workerSession,
+      status: "completed",
+      logs: [{ time: "now", message: `Session ${workerSession}` }],
+      summary: `Rendered (${SECRET})`,
+    } as VideoJob;
+    const safeJob = redactVideoJob(job, settings());
+    expect(safeJob).not.toHaveProperty("claudeSessionId");
+    expect(safeJob.logs[0].message).toBe("Session [redacted]");
+    expect(safeJob.summary).toBe("Rendered ([redacted])");
+    expect(job.claudeSessionId).toBe(workerSession);
   });
 });

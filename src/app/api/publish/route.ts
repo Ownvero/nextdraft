@@ -1,7 +1,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { readDb, writeDb } from "@/lib/store";
+import { scrubCurrentSecrets } from "@/lib/server-redact";
+import { readDb, updateDb } from "@/lib/store";
 import { shareFilePublicly } from "@/lib/media-share";
 import { UnsafePathError, resolveSafeFile } from "@/lib/safe-paths";
 import { getValidTikTokAccessToken } from "@/lib/tiktok";
@@ -289,12 +290,11 @@ export async function POST(req: NextRequest) {
     }
 
     const db = readDb();
-    const idx = db.cards.findIndex((c) => c.id === body.cardId);
-    if (idx === -1) {
+    const card = db.cards.find((c) => c.id === body.cardId);
+    if (!card) {
       return NextResponse.json({ error: "Card not found" }, { status: 404 });
     }
 
-    const card = db.cards[idx];
     const job = (db.videoJobs || []).find(
       (j) => j.cardId === card.id && j.outputVideoPath
     );
@@ -355,28 +355,30 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    db.cards[idx] = {
-      ...db.cards[idx],
-      platforms: body.platforms?.length ? body.platforms : db.cards[idx].platforms,
-      scheduledFor: body.scheduledFor,
-      publishTitle: body.publishTitle,
-      publishCaption: body.publishCaption,
-      renderedVideoPath:
-        resolvedVideoPath && resolvedVideoPath !== card.footagePath
-          ? resolvedVideoPath
-          : db.cards[idx].renderedVideoPath,
-      stage: "scheduled",
-      updatedAt: new Date().toISOString(),
-    };
-    writeDb(db);
+    const updatedCard = updateDb((current) => {
+      const currentCard = current.cards.find((c) => c.id === card.id);
+      if (!currentCard) return;
+      if (body.platforms?.length) currentCard.platforms = body.platforms;
+      currentCard.scheduledFor = body.scheduledFor;
+      currentCard.publishTitle = body.publishTitle;
+      currentCard.publishCaption = body.publishCaption;
+      if (resolvedVideoPath && resolvedVideoPath !== currentCard.footagePath &&
+          currentCard.footagePath === card.footagePath &&
+          currentCard.renderedVideoPath === card.renderedVideoPath) {
+        currentCard.renderedVideoPath = resolvedVideoPath;
+      }
+      currentCard.stage = "scheduled";
+      currentCard.updatedAt = new Date().toISOString();
+      return currentCard;
+    });
 
     return NextResponse.json({
-      card: db.cards[idx],
+      card: updatedCard,
       mode: body.mode,
       message: detailMessage,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Publish failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: scrubCurrentSecrets(message) }, { status: 500 });
   }
 }

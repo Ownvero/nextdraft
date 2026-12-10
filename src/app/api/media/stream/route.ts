@@ -3,8 +3,8 @@ import os from "node:os";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { readDb } from "@/lib/store";
-import { MEDIA_ROOT } from "@/lib/video-engine";
-import { UnsafePathError, isInside, resolveSafeFile } from "@/lib/safe-paths";
+import { EXPORTS_DIR, MEDIA_ROOT, RENDERS_DIR } from "@/lib/video-engine";
+import { UnsafePathError, getMediaKind, isInside, resolveSafeFile } from "@/lib/safe-paths";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +27,20 @@ function realOrNull(p: string | undefined): string | null {
 
 // `resolved` is already a validated real path (see resolveSafeFile).
 function isAllowedPath(resolved: string): boolean {
-  if (isInside(resolved, MEDIA_ROOT)) return true;
+  const kind = getMediaKind(resolved);
+  const mediaRoot = realOrNull(MEDIA_ROOT);
+  const dataRoot = realOrNull(path.dirname(MEDIA_ROOT));
+  const inStudioMedia = mediaRoot && dataRoot && mediaRoot === path.join(dataRoot, "media") &&
+    isInside(resolved, mediaRoot);
+
+  // Only the application render and export directories supply downloadable
+  // text artifacts. Editable card paths do not confer access to text files.
+  if (kind === "project" || kind === "subtitle") {
+    return Boolean(inStudioMedia && fs.statSync(resolved).nlink === 1 &&
+      [RENDERS_DIR, EXPORTS_DIR].some((dir) =>
+        realOrNull(dir) === path.join(mediaRoot, path.basename(dir)) && isInside(resolved, dir)));
+  }
+  if (inStudioMedia) return true;
 
   // Local video files the user picked from their home folder (Desktop, Movies, Downloads...).
   const ext = path.extname(resolved).toLowerCase();
@@ -35,22 +48,12 @@ function isAllowedPath(resolved: string): boolean {
     return true;
   }
 
-  // Paths explicitly linked on a card or video job in the local DB.
+  // Match external sources and results against links of the correct type.
   const db = readDb();
-  const linked = new Set<string>();
-  for (const c of db.cards) {
-    for (const p of [c.footagePath, c.renderedVideoPath, c.srtPath, c.premiereXmlPath]) {
-      const r = realOrNull(p);
-      if (r) linked.add(r);
-    }
-  }
-  for (const j of db.videoJobs) {
-    for (const p of [j.outputVideoPath, j.referencePath, ...j.footagePaths]) {
-      const r = realOrNull(p);
-      if (r) linked.add(r);
-    }
-  }
-  return linked.has(resolved);
+  const matches = (file: string | undefined) => realOrNull(file) === resolved;
+  if (kind === "video" && db.cards.some((c) => matches(c.footagePath) || matches(c.renderedVideoPath))) return true;
+  return db.videoJobs.some((j) => j.footagePaths.some(matches) ||
+    (kind === "video" && (matches(j.referencePath) || matches(j.outputVideoPath))));
 }
 
 function getContentType(filePath: string): string {

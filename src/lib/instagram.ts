@@ -1,4 +1,5 @@
 import { readDb } from "./store";
+import { createSecretScrubber } from "./redact";
 
 export interface InstagramProfile {
   id: string;
@@ -55,6 +56,7 @@ export async function fetchLiveInstagramData(options?: {
   const baseHost = isIgLoginToken
     ? "https://graph.instagram.com/v21.0"
     : "https://graph.facebook.com/v21.0";
+  const scrub = createSecretScrubber(db.settings);
 
   try {
     let igUserId = savedAccountId || "me";
@@ -73,7 +75,7 @@ export async function fetchLiveInstagramData(options?: {
           connected: false,
           media: [],
           fetchedAt: now,
-          error: json.error?.message || `Instagram API HTTP ${res.status}`,
+          error: scrub(json.error?.message || `Instagram API HTTP ${res.status}`),
         };
       }
       profileData = json;
@@ -94,7 +96,7 @@ export async function fetchLiveInstagramData(options?: {
           connected: false,
           media: [],
           fetchedAt: now,
-          error: json.error?.message || `Instagram Graph API HTTP ${res.status}`,
+          error: scrub(json.error?.message || `Instagram Graph API HTTP ${res.status}`),
         };
       }
       profileData = json;
@@ -210,7 +212,7 @@ export async function fetchLiveInstagramData(options?: {
       connected: false,
       media: [],
       fetchedAt: now,
-      error: err instanceof Error ? err.message : "Instagram sync failed",
+      error: scrub(err instanceof Error ? err.message : "Instagram sync failed"),
     };
   }
 }

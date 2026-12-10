@@ -2,6 +2,7 @@ import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
+import { verifyRenderedVideo } from "./render-integrity";
 import type { RenderStats, SpeechSegment, VideoMeta } from "./types";
 
 const execFileAsync = promisify(execFile);
@@ -620,6 +621,17 @@ export async function renderEditedVideo(
   opts: RenderOptions
 ): Promise<RenderOutput> {
   ensureMediaDirs();
+  const safeId = opts.cardId.replace(/[^a-zA-Z0-9_-]/g, "") || "clip";
+  const outputDir = fs.mkdtempSync(path.join(fs.realpathSync(RENDERS_DIR), `${safeId}-`));
+  try {
+    return await renderEditInDirectory(opts, outputDir);
+  } catch (err) {
+    try { fs.rmSync(outputDir, { recursive: true, force: true }); } catch {}
+    throw err;
+  }
+}
+
+async function renderEditInDirectory(opts: RenderOptions, outputDir: string): Promise<RenderOutput> {
   const meta = await probeVideo(opts.inputPath);
 
   const segments = opts.trimSilences
@@ -630,14 +642,13 @@ export async function renderEditedVideo(
       })
     : [{ start: 0, end: meta.duration }];
 
-  const safeId = opts.cardId.replace(/[^a-zA-Z0-9_-]/g, "");
-  const workDir = path.join(RENDERS_DIR, `${safeId}-work-${Date.now()}`);
+  const workDir = path.join(outputDir, "work");
   fs.mkdirSync(workDir, { recursive: true });
 
   const baseCutPath = path.join(workDir, "base_cut.mp4");
-  const finalVideoPath = path.join(RENDERS_DIR, `${safeId}-edited.mp4`);
-  const srtOutPath = path.join(EXPORTS_DIR, `${safeId}-captions.srt`);
-  const xmlOutPath = path.join(EXPORTS_DIR, `${safeId}-premiere.xml`);
+  const finalVideoPath = path.join(outputDir, `${path.basename(outputDir)}-edited.mp4`);
+  const srtOutPath = path.join(outputDir, "captions.srt");
+  const xmlOutPath = path.join(outputDir, "premiere.xml");
 
   // Always export a real Premiere Pro XML referencing the full-res original footage
   generatePremiereProXml({
@@ -787,10 +798,10 @@ export async function renderEditedVideo(
     fs.rmSync(workDir, { recursive: true, force: true });
   } catch {}
 
-  const finalMeta = await probeVideo(finalVideoPath);
+  const renderedDuration = await verifyRenderedVideo(finalVideoPath, outputDir, EXEC_ENV);
   const removedSeconds = Math.max(
     0,
-    Number((meta.duration - finalMeta.duration).toFixed(2))
+    Number((meta.duration - renderedDuration).toFixed(2))
   );
 
   return {
@@ -802,7 +813,7 @@ export async function renderEditedVideo(
     segments,
     stats: {
       originalDuration: meta.duration,
-      editedDuration: finalMeta.duration,
+      editedDuration: renderedDuration,
       removedSeconds,
       segmentsKept: segments.length,
       aspectMode: opts.aspectMode,

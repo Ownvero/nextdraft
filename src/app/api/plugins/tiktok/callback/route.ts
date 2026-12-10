@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { exchangeTikTokCode } from "@/lib/tiktok";
+import { createSecretScrubber } from "@/lib/redact";
 import { readDb } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -72,6 +73,7 @@ export async function GET(req: NextRequest) {
   const errorDesc = searchParams.get("error_description");
 
   const db = readDb();
+  const scrub = createSecretScrubber(db.settings, [code, state]);
   const studioName = db.settings.profile?.studioName?.trim() || "Creator Studio";
   const ttHandle = db.settings.plugins.tiktok.handle?.trim() || "TikTok";
 
@@ -79,17 +81,20 @@ export async function GET(req: NextRequest) {
     return renderStatusHtml(
       false,
       "TikTok Authorization Canceled",
-      errorDesc || error || "TikTok did not return an authorization code.",
+      scrub(errorDesc || error || "TikTok did not return an authorization code."),
       studioName
     );
   }
 
-  const result = await exchangeTikTokCode(code, state);
+  const result = await exchangeTikTokCode(code, state).catch(() => ({
+    ok: false,
+    error: "Could not finish the TikTok token exchange. Try connecting again from Plugins.",
+  }));
   if (!result.ok) {
     return renderStatusHtml(
       false,
       "TikTok Token Exchange Failed",
-      result.error || `Please double-check your Sandbox Client Key and Sandbox Client Secret in ${studioName} -> Plugins -> TikTok.`,
+      scrub(result.error || `Please double-check your Sandbox Client Key and Sandbox Client Secret in ${studioName} -> Plugins -> TikTok.`),
       studioName
     );
   }

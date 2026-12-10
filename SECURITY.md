@@ -6,8 +6,7 @@ Please report security issues privately through GitHub:
 **Security → Report a vulnerability** on https://github.com/Ownvero/nextdraft
 (private vulnerability reporting). Do not open a public issue for security problems.
 
-Include the version or commit, steps to reproduce, and the impact you observed. We aim to
-acknowledge reports within 5 working days and to agree a disclosure date with you.
+Include the version or commit, relevant diagnostics with secrets removed and the impact you observed. Coordinate disclosure with the maintainers through the private report.
 
 ## Supported versions
 
@@ -21,11 +20,9 @@ Only the latest release on the `main` branch receives security fixes.
 
 ## Security model
 
-Nextdraft is a single-user app that runs on your own Mac. The server binds to 127.0.0.1 and
-every page and API requires a local session token (`data/.session-token`, owner-only). API keys
-live in `data/db.json` (owner-only permissions) and are never returned by the API; the UI only
-sees masked values. Public exposure happens only through the Instagram Reels share server, which
-serves one approved video file for at most 30 minutes.
+Nextdraft is a single-user app with a loopback server on `127.0.0.1`. Studio pages and APIs use a local session token in `data/.session-token`, with owner-only file permissions. TikTok OAuth uses one-time state for its callback, and the wrapper's startup probe returns a signature for a fresh challenge. API credentials live in `data/db.json` and owner-only recovery backups. State and settings APIs return masked key values and omit stored OAuth tokens.
+
+The optional Instagram Reels share server serves one selected video for at most 30 minutes. Selected AI and social integrations send requests and any necessary content to those services. Keep local database files, backups and startup logs private.
 
 ## Handling secrets
 

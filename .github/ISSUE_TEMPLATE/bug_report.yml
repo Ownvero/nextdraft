@@ -23,9 +23,9 @@ body:
     attributes:
       label: Version or commit
   - type: input
-    id: macos
+    id: environment
     attributes:
-      label: macOS version and chip (Apple silicon / Intel)
+      label: Operating system, architecture and Node.js version
   - type: textarea
     id: logs
     attributes:

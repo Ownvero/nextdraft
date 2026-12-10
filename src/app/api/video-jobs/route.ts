@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
+import { redactVideoJob } from "@/lib/redact";
+import { scrubCurrentSecrets } from "@/lib/server-redact";
 import { readDb, writeDb } from "@/lib/store";
 import {
   cancelAutonomousVideoJob,
@@ -6,6 +8,7 @@ import {
   retryAutonomousVideoJob,
   reviseAutonomousVideoJob,
   startAutonomousVideoJob,
+  VideoJobBusyError,
 } from "@/lib/video-jobs";
 import { UnsafePathError, resolveSafeFile, resolveSafeFootage } from "@/lib/safe-paths";
 
@@ -13,7 +16,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   const db = recoverInterruptedVideoJobs();
-  return NextResponse.json({ videoJobs: db.videoJobs });
+  return NextResponse.json({ videoJobs: db.videoJobs.map((job) => redactVideoJob(job, db.settings)) });
 }
 
 export async function POST(req: NextRequest) {
@@ -30,12 +33,20 @@ export async function POST(req: NextRequest) {
     };
 
     const action = body.action || "create";
+    const db = readDb();
+    if (body.cardId !== undefined && !db.cards.some((card) => card.id === body.cardId)) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
+    if (body.cardId && body.jobId && !db.videoJobs.some((job) => job.id === body.jobId && job.cardId === body.cardId)) {
+      return NextResponse.json({ error: "Video job not found for this project" }, { status: 404 });
+    }
 
     if (action === "retry") {
       if (!body.jobId) {
         return NextResponse.json({ error: "jobId required" }, { status: 400 });
       }
-      return NextResponse.json(await retryAutonomousVideoJob(body.jobId));
+      const result = await retryAutonomousVideoJob(body.jobId, body.cardId);
+      return NextResponse.json({ ...result, job: redactVideoJob(result.job, db.settings) });
     }
 
     if (action === "cancel") {
@@ -57,11 +68,12 @@ export async function POST(req: NextRequest) {
         /https?:\/\/(?:www\.)?(?:instagram\.com\/(?:reel|p|tv)\/[^\s)]+|(?:youtube\.com\/(?:watch\?v=|shorts\/)|youtu\.be\/)[^\s)]+|tiktok\.com\/[^\s)]+)/i
       );
       const job = reviseAutonomousVideoJob(body.jobId, body.prompt.trim(), {
+        expectedCardId: body.cardId,
         referenceUrl: body.referenceUrl || urlMatch?.[0],
         referencePath: body.referencePath ? resolveSafeFile(body.referencePath, ["video"]) : undefined,
         postToChat: body.postToChat,
       });
-      return NextResponse.json({ job });
+      return NextResponse.json({ job: redactVideoJob(job, db.settings) });
     }
 
     if (!body.prompt?.trim()) {
@@ -92,10 +104,12 @@ export async function POST(req: NextRequest) {
       postToChat: body.postToChat ?? true,
     });
 
-    return NextResponse.json(res);
+    return NextResponse.json({ ...res, job: redactVideoJob(res.job, db.settings) });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Video job failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const status = err instanceof VideoJobBusyError ? 409
+      : err instanceof UnsafePathError ? err.status : 500;
+    return NextResponse.json({ error: scrubCurrentSecrets(message) }, { status });
   }
 }
 

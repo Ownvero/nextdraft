@@ -1,4 +1,6 @@
-import type { SettingsConfig } from "./types";
+import fs from "node:fs";
+import { sessionTokenPath } from "./session";
+import type { SettingsConfig, VideoJob } from "./types";
 
 // Credentials never leave the server. The browser gets a mask that shows a
 // secret is set (and its last 4 characters) and sends the mask back unchanged
@@ -32,6 +34,25 @@ const SERVER_ONLY: Path[] = [
   ["plugins", "tiktok", "expiresAt"],
   ["plugins", "tiktok", "openId"],
 ];
+
+const DIAGNOSTIC_SECRETS: Path[] = [
+  ...USER_SECRETS,
+  ["plugins", "tiktok", "accessToken"],
+  ["plugins", "tiktok", "refreshToken"],
+  ["plugins", "tiktok", "codeVerifier"],
+  ["plugins", "tiktok", "oauthState"],
+];
+
+const PROVIDER_ENV_KEYS = [
+  "OPENROUTER_API_KEY", "XAI_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY",
+  "CLAUDE_CODE_OAUTH_TOKEN", "CODEX_API_KEY",
+];
+
+const REDACTED = "[redacted]";
+const CREDENTIAL_FIELD = /\b((?:api[-_]?key|access[-_]?token|refresh[-_]?token|session[-_]?(?:id|token)|client[-_]?secret|code[-_]?verifier|oauth[-_]?state|gmailAppPassword|telegramBotToken|bearerToken|nd_token|nd_session|x-nextdraft-token)["']?\s*[:=]\s*)("(?:\\.|[^"\\])*"|'[^'\r\n]*'|[^\s&#,;"'<>}]+)/gi;
+const AUTHORIZATION = /\b((?:authorization["']?\s*[:=]\s*["']?)?(?:Bearer|Basic)\s+)[a-z0-9._~+/%=-]{16,}/gi;
+const SENSITIVE_QUERY = /([?&](?:key|code|state)=)[^\s&#"'<>]+/gi;
+const TOKEN_FORMAT = /\b(?:sk-[a-z0-9_-]{16,}|eyJ[a-z0-9_-]{8,}\.[a-z0-9_-]{8,}\.[a-z0-9_-]{8,})/gi;
 
 type Obj = Record<string, unknown>;
 
@@ -81,6 +102,8 @@ export function redactSettings(settings: SettingsConfig): SettingsConfig {
   for (const p of [["plugins", "tiktok", "codeVerifier"], ["plugins", "tiktok", "oauthState"]] as Path[]) {
     deleteAt(copy, p);
   }
+  const lastError = settings.proactive.lastError;
+  if (typeof lastError === "string") setAt(copy, ["proactive", "lastError"], scrubSecretsFromText(lastError, settings));
   return copy as unknown as SettingsConfig;
 }
 
@@ -100,12 +123,73 @@ export function sanitizeSettingsPatch<T>(patch: T): T {
   return copy as unknown as T;
 }
 
-/** Mask any known secret value that appears inside free text (logs, errors). */
-export function scrubSecretsFromText(text: string, settings: SettingsConfig): string {
-  let out = text;
-  for (const p of [...USER_SECRETS, ...SERVER_ONLY]) {
-    const v = getAt(settings, p);
-    if (typeof v === "string" && v.length >= 8) out = out.split(v).join(maskSecret(v));
+function readSessionToken(): string | undefined {
+  try {
+    const token = fs.readFileSync(sessionTokenPath(), "utf8").trim();
+    if (/^[a-f0-9]{64}$/.test(token)) return token;
+  } catch {
+    // Diagnostics must not create a session token or fail if it is unavailable.
   }
-  return out;
+}
+
+export function createSecretScrubber(
+  settings?: SettingsConfig,
+  extraSecrets: readonly (string | null | undefined)[] = []
+): (text: string) => string {
+  const values = [
+    ...DIAGNOSTIC_SECRETS.map((p) => getAt(settings, p)),
+    ...PROVIDER_ENV_KEYS.map((key) => process.env[key]),
+    readSessionToken(),
+    ...extraSecrets,
+  ];
+  const variants = new Set<string>();
+  for (const value of values) {
+    if (typeof value !== "string" || value.trim().length < 4) continue;
+    for (const secret of [value, value.trim()]) {
+      variants.add(secret);
+      variants.add(JSON.stringify(secret).slice(1, -1));
+      // Provider errors can contain a JSON body, a URL or form-encoded values.
+      const encoded = new URLSearchParams({ value: secret }).toString().slice("value=".length);
+      variants.add(encoded);
+      try {
+        variants.add(encodeURIComponent(secret));
+      } catch {
+        // A malformed Unicode character still has raw and JSON variants.
+      }
+    }
+  }
+  const knownSecrets = [...variants].sort((a, b) => b.length - a.length);
+  return (text: string) => {
+    let out = text;
+    for (const secret of knownSecrets) out = out.replaceAll(secret, REDACTED);
+    return out
+      .replace(AUTHORIZATION, `$1${REDACTED}`)
+      .replace(CREDENTIAL_FIELD, (_match, prefix: string, value: string) => {
+        const quote = value[0] === '"' || value[0] === "'" ? value[0] : "";
+        return `${prefix}${quote}${REDACTED}${quote}`;
+      })
+      .replace(SENSITIVE_QUERY, `$1${REDACTED}`)
+      .replace(TOKEN_FORMAT, REDACTED);
+  };
+}
+
+/** Remove credential values entirely from diagnostics, errors, and agent text. */
+export function scrubSecretsFromText(
+  text: string,
+  settings?: SettingsConfig,
+  extraSecrets?: readonly (string | null | undefined)[]
+): string {
+  return createSecretScrubber(settings, extraSecrets)(text);
+}
+
+/** The worker's resumable session identifier is server-only. */
+export function redactVideoJob(job: VideoJob, settings: SettingsConfig): VideoJob {
+  const { claudeSessionId, ...publicJob } = job;
+  const scrub = createSecretScrubber(settings, [claudeSessionId]);
+  return {
+    ...publicJob,
+    logs: (job.logs || []).map((log) => ({ ...log, message: scrub(log.message) })),
+    summary: job.summary === undefined ? undefined : scrub(job.summary),
+    error: job.error === undefined ? undefined : scrub(job.error),
+  };
 }

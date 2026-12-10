@@ -2,6 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { callLlm } from "./llm";
+import { scrubSecretsFromText } from "./redact";
 import { addLead, makeId, readBrainFiles, readDb, writeDb } from "./store";
 import type { AlertReplyOption, ProactiveAlert } from "./types";
 
@@ -89,12 +90,12 @@ function looksLikeBrandPartnership(email: RawGmailMessage): boolean {
   return hits >= 1;
 }
 
-function runPythonGmail(payload: Record<string, unknown>): Promise<Record<string, unknown>> {
+function runPythonGmail(payload: Record<string, unknown> & { gmailAppPassword: string }): Promise<Record<string, unknown>> {
   const scriptPath = path.join(process.cwd(), "scripts", "gmail_watcher.py");
-  return new Promise((resolve, reject) => {
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
     const child = spawn("python3", [scriptPath], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { ...process.env, PATH: EXTENDED_PATH },
+      env: { PATH: EXTENDED_PATH, LANG: process.env.LANG ?? "en_US.UTF-8", NODE_ENV: "production" },
     });
     let stdout = "";
     let stderr = "";
@@ -123,6 +124,9 @@ function runPythonGmail(payload: Record<string, unknown>): Promise<Record<string
 
     child.stdin.write(JSON.stringify(payload));
     child.stdin.end();
+  }).catch((err: unknown) => {
+    const reason = err instanceof Error ? err.message : "Gmail request failed";
+    throw new Error(scrubSecretsFromText(reason, undefined, [payload.gmailAppPassword]));
   });
 }
 
@@ -447,7 +451,7 @@ export async function runProactiveCheckNow(): Promise<{
     writeDb(fresh);
     return { checkedEmails: emails.length, newAlerts };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : "Gmail check failed";
+    const msg = scrubSecretsFromText(err instanceof Error ? err.message : "Gmail check failed", db.settings);
     const fresh = readDb();
     fresh.settings.proactive.lastCheckedAt = new Date().toISOString();
     fresh.settings.proactive.lastError = msg;

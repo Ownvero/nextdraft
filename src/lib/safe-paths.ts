@@ -29,6 +29,10 @@ const EXT_KIND: Record<string, MediaKind> = {
   ".json": "project",
 };
 
+export function getMediaKind(file: string): MediaKind | undefined {
+  return EXT_KIND[path.extname(file).toLowerCase()];
+}
+
 export class UnsafePathError extends Error {
   status: number;
   constructor(message: string, status = 400) {
@@ -90,7 +94,7 @@ export function resolveSafeFile(rawPath: unknown, kinds: MediaKind[]): string {
     throw new UnsafePathError("File not found.", 404);
   }
   const ext = path.extname(real).toLowerCase();
-  const kind = EXT_KIND[ext];
+  const kind = getMediaKind(real);
   if (!kind || !kinds.includes(kind)) {
     throw new UnsafePathError(`Unsupported file type "${ext || "none"}".`);
   }

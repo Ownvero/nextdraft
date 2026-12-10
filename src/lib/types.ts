@@ -131,6 +131,7 @@ export interface VideoJob {
   workDir: string;
   outputVideoPath?: string;
   outputDurationSec?: number;
+  outputVersion?: number;
   status: "running" | "completed" | "failed" | "canceled";
   claudeSessionId?: string;
   version: number;

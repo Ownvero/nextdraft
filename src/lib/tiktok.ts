@@ -1,5 +1,9 @@
 import crypto from "node:crypto";
-import { readDb, writeDb } from "./store";
+import { scrubSecretsFromText } from "./redact";
+import { readDb, updateDb, writeDb } from "./store";
+import type { SettingsConfig } from "./types";
+
+type TikTokSettings = SettingsConfig["plugins"]["tiktok"];
 
 export const TIKTOK_REDIRECT_URI =
   "http://localhost:3000/api/plugins/tiktok/callback";
@@ -91,9 +95,10 @@ export async function exchangeTikTokCode(
   }
 
   // The state must match the one this studio issued, and is single-use.
-  const expectedState = tt.oauthState;
-  if (!state || !expectedState || state.length !== expectedState.length ||
-      !crypto.timingSafeEqual(Buffer.from(state), Buffer.from(expectedState))) {
+  const expectedState = Buffer.from(tt.oauthState || "");
+  const givenState = Buffer.from(state || "");
+  if (!givenState.length || givenState.length !== expectedState.length ||
+      !crypto.timingSafeEqual(givenState, expectedState)) {
     return { ok: false, error: "OAuth state mismatch. Please try connecting again from Plugins." };
   }
   tt.oauthState = undefined;
@@ -132,28 +137,78 @@ export async function exchangeTikTokCode(
   if (!res.ok || !json.access_token) {
     return {
       ok: false,
-      error:
+      error: scrubSecretsFromText(
         json.error_description ||
         json.error ||
         `TikTok token exchange failed (HTTP ${res.status})`,
+        db.settings,
+        [code, state, tt.codeVerifier],
+      ),
     };
   }
 
-  db.settings.plugins.tiktok.accessToken = json.access_token;
-  if (json.refresh_token) {
-    db.settings.plugins.tiktok.refreshToken = json.refresh_token;
-  }
-  if (json.open_id) {
-    db.settings.plugins.tiktok.openId = json.open_id;
-  }
-  db.settings.plugins.tiktok.expiresAt =
-    Date.now() + (Number(json.expires_in) || 86400) * 1000;
-  db.settings.plugins.tiktok.connected = true;
-  db.settings.plugins.tiktok.codeVerifier = undefined;
-  db.settings.plugins.tiktok.oauthState = undefined;
-  writeDb(db);
+  const token = json.access_token;
+  const saved = updateDb((current) => {
+    const settings = current.settings.plugins.tiktok;
+    if (settings.clientKey !== tt.clientKey || settings.clientSecret !== tt.clientSecret ||
+        settings.codeVerifier !== tt.codeVerifier || settings.oauthState !== undefined) {
+      return;
+    }
+    settings.accessToken = token;
+    if (json.refresh_token) settings.refreshToken = json.refresh_token;
+    if (json.open_id) settings.openId = json.open_id;
+    settings.expiresAt = Date.now() + (Number(json.expires_in) || 86400) * 1000;
+    settings.connected = true;
+    settings.codeVerifier = undefined;
+    return true;
+  });
 
-  return { ok: true };
+  return saved ? { ok: true } : { ok: false, error: "TikTok connection changed. Please connect again from Plugins." };
+}
+
+const refreshRequests = new Map<string, Promise<string | null>>();
+
+async function refreshTikTokAccessToken(tt: TikTokSettings) {
+  try {
+    const body = new URLSearchParams({
+      client_key: tt.clientKey.trim(),
+      client_secret: tt.clientSecret.trim(),
+      grant_type: "refresh_token",
+      refresh_token: tt.refreshToken,
+    });
+    const res = await fetch("https://open.tiktokapis.com/v2/oauth/token/", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Cache-Control": "no-cache",
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(25_000),
+    });
+    const json = (await res.json()) as {
+      access_token?: string;
+      refresh_token?: string;
+      expires_in?: number;
+    };
+    const token = json.access_token;
+    if (res.ok && token) {
+      const applied = updateDb((current) => {
+        const settings = current.settings.plugins.tiktok;
+        if (settings.clientKey !== tt.clientKey || settings.clientSecret !== tt.clientSecret ||
+            settings.accessToken !== tt.accessToken || settings.refreshToken !== tt.refreshToken) {
+          return;
+        }
+        settings.accessToken = token;
+        if (json.refresh_token) settings.refreshToken = json.refresh_token;
+        settings.expiresAt = Date.now() + (Number(json.expires_in) || 86400) * 1000;
+        return true;
+      });
+      if (applied) return token;
+    }
+  } catch {
+    // Try the most recent saved token if the provider refresh fails.
+  }
+  return readDb().settings.plugins.tiktok.accessToken || null;
 }
 
 export async function getValidTikTokAccessToken(): Promise<string | null> {
@@ -168,39 +223,12 @@ export async function getValidTikTokAccessToken(): Promise<string | null> {
     Date.now() > (tt.expiresAt || 0) - 5 * 60 * 1000;
 
   if (needsRefresh && tt.clientKey && tt.clientSecret && tt.refreshToken) {
-    try {
-      const body = new URLSearchParams({
-        client_key: tt.clientKey.trim(),
-        client_secret: tt.clientSecret.trim(),
-        grant_type: "refresh_token",
-        refresh_token: tt.refreshToken,
-      });
-      const res = await fetch("https://open.tiktokapis.com/v2/oauth/token/", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/x-www-form-urlencoded",
-          "Cache-Control": "no-cache",
-        },
-        body: body.toString(),
-      });
-      const json = (await res.json()) as {
-        access_token?: string;
-        refresh_token?: string;
-        expires_in?: number;
-      };
-      if (res.ok && json.access_token) {
-        db.settings.plugins.tiktok.accessToken = json.access_token;
-        if (json.refresh_token) {
-          db.settings.plugins.tiktok.refreshToken = json.refresh_token;
-        }
-        db.settings.plugins.tiktok.expiresAt =
-          Date.now() + (Number(json.expires_in) || 86400) * 1000;
-        writeDb(db);
-        return json.access_token;
-      }
-    } catch {
-      // Fall through to existing access token
-    }
+    const refreshKey = tt.refreshToken;
+    const pending = refreshRequests.get(refreshKey);
+    if (pending) return pending;
+    const request = refreshTikTokAccessToken(tt).finally(() => refreshRequests.delete(refreshKey));
+    refreshRequests.set(refreshKey, request);
+    return request;
   }
 
   return tt.accessToken;
@@ -257,8 +285,11 @@ export async function fetchLiveTikTokData(options?: {
         connected: false,
         videos: [],
         fetchedAt: now,
-        error:
+        error: scrubSecretsFromText(
           userJson.error?.message || `TikTok API HTTP ${userRes.status}`,
+          readDb().settings,
+          [token],
+        ),
       };
     }
 
@@ -276,12 +307,13 @@ export async function fetchLiveTikTokData(options?: {
     };
 
     // Save handle if blank
-    const db = readDb();
-    if (!db.settings.plugins.tiktok.handle && profile.displayName) {
-      db.settings.plugins.tiktok.handle = profile.displayName;
-      db.settings.plugins.tiktok.connected = true;
-      writeDb(db);
-    }
+    updateDb((current) => {
+      const settings = current.settings.plugins.tiktok;
+      if (settings.accessToken !== token || settings.handle || !profile.displayName) return;
+      settings.handle = profile.displayName;
+      settings.connected = true;
+      return true;
+    });
 
     // Fetch videos (paginate if maxPages > 1 so Director can see oldest/first posts too)
     const videos: TikTokVideoItem[] = [];
@@ -374,7 +406,11 @@ export async function fetchLiveTikTokData(options?: {
       connected: false,
       videos: [],
       fetchedAt: now,
-      error: err instanceof Error ? err.message : "TikTok sync failed",
+      error: scrubSecretsFromText(
+        err instanceof Error ? err.message : "TikTok sync failed",
+        readDb().settings,
+        [token],
+      ),
     };
   }
 }

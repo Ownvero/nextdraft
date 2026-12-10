@@ -97,7 +97,7 @@ function createSeedState(): DatabaseState {
     videoJobs: [],
     alerts: [],
     seenEmailIds: [],
-    settings: DEFAULT_SETTINGS,
+    settings: structuredClone(DEFAULT_SETTINGS),
   };
 }
 
@@ -227,8 +227,8 @@ function readJsonDbFile(filePath: string): ReadResult {
       return { status: "corrupt", error: "not a JSON object" };
     }
     return { status: "ok", db: normalizeDb(parsed) };
-  } catch (err) {
-    return { status: "corrupt", error: (err as Error).message };
+  } catch {
+    return { status: "corrupt", error: "invalid database JSON" };
   }
 }
 
@@ -338,6 +338,20 @@ export function writeDb(
   } catch {
     // Non-fatal: the primary write already succeeded.
   }
+}
+
+/**
+ * Commit against the latest state in the local server's event loop. Await
+ * external work before calling this function. Return undefined to skip a write.
+ */
+export function updateDb<T>(mutate: (db: DatabaseState) => T | undefined): T | undefined {
+  const db = readDb();
+  const result = mutate(db);
+  if (result instanceof Promise) {
+    throw new TypeError("Database updates must be synchronous");
+  }
+  if (result !== undefined) writeDb(db);
+  return result;
 }
 
 export function makeId(prefix: string): string {

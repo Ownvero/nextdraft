@@ -9,7 +9,8 @@ import {
   isBangOnProInstalled,
   type ProjectExportFormat,
 } from "@/lib/project-export";
-import { readDb, writeDb } from "@/lib/store";
+import { scrubCurrentSecrets } from "@/lib/server-redact";
+import { readDb, updateDb } from "@/lib/store";
 import { UnsafePathError, resolveSafeFile } from "@/lib/safe-paths";
 
 const execFileAsync = promisify(execFile);
@@ -50,6 +51,9 @@ export async function POST(req: NextRequest) {
           .filter((j) => j.cardId === body.cardId && j.outputVideoPath)
           .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]
       : undefined;
+    if (body.jobId && (!job || (body.cardId && job.cardId !== body.cardId))) {
+      return NextResponse.json({ error: "Video job not found for this project" }, { status: 404 });
+    }
 
     const card = body.cardId
       ? db.cards.find((c) => c.id === body.cardId)
@@ -116,24 +120,20 @@ export async function POST(req: NextRequest) {
     });
 
     if (card) {
-      const idx = db.cards.findIndex((c) => c.id === card.id);
-      if (idx !== -1) {
-        let changed = false;
-        const nextCard = { ...db.cards[idx] };
-        if (format === "premiere") {
-          nextCard.premiereXmlPath = result.filePath;
-          changed = true;
+      updateDb((current) => {
+        const nextCard = current.cards.find((c) => c.id === card.id);
+        if (!nextCard || nextCard.footagePath !== card.footagePath ||
+            nextCard.renderedVideoPath !== card.renderedVideoPath ||
+            (job && current.videoJobs.find((j) => j.id === job.id)?.outputVideoPath !== job.outputVideoPath)) {
+          return;
         }
-        if (result.transcriptUsed && !nextCard.transcript) {
-          nextCard.transcript = result.transcriptUsed;
-          changed = true;
-        }
-        if (changed) {
-          nextCard.updatedAt = new Date().toISOString();
-          db.cards[idx] = nextCard;
-          writeDb(db);
-        }
-      }
+        const transcript = !nextCard.transcript && result.transcriptUsed;
+        if (format !== "premiere" && !transcript) return;
+        if (format === "premiere") nextCard.premiereXmlPath = result.filePath;
+        if (transcript) nextCard.transcript = transcript;
+        nextCard.updatedAt = new Date().toISOString();
+        return nextCard;
+      });
     }
 
     const bangOnAppPath = findBangOnProAppPath();
@@ -166,6 +166,6 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Could not export video project";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: scrubCurrentSecrets(message) }, { status: 500 });
   }
 }

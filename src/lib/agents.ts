@@ -1,5 +1,6 @@
 import path from "node:path";
 import { callLlm } from "./llm";
+import { scrubSecretsFromText } from "./redact";
 import {
   makeId,
   readBrainFiles,
@@ -277,18 +278,18 @@ export async function runAgentTurn(
       );
     if (wantsOutsideResearch) {
       liveDataContext = await fetchFreshYouTubeResearch(userPrompt);
-      if (liveDataContext) {
-        liveDataContext +=
-          `\n\n[OPTIONAL VISUAL INSPECTION TOOL]: If ${creatorName} asks to visually/audibly break down why a winning video worked, inspect AT MOST 1 top URL by running: python3 "${path.join(process.cwd(), "scripts", "inspect_video.py")}" "<URL>", Read its 2 resulting JPEG files, then immediately write your complete response. Never loop over multiple videos.`;
-      }
     }
 
     // If the user pasted a YouTube / IG / TikTok URL directly in chat, auto-inspect it visually + audibly + transcript!
     const imagePaths: string[] = [];
     let inspectedVideoContext = "";
     const pastedUrls = extractVideoUrlsFromText(userPrompt);
-    if (pastedUrls.length > 0) {
-      const inspected = await inspectVideoUrl(pastedUrls[0]);
+    const firstResearchUrl = /\b(visually|visual|frame by frame|shot by shot)\b/i.test(userPrompt)
+      ? extractVideoUrlsFromText(liveDataContext)[0]
+      : undefined;
+    const inspectionUrl = pastedUrls[0] || firstResearchUrl;
+    if (inspectionUrl) {
+      const inspected = await inspectVideoUrl(inspectionUrl);
       if (inspected) {
         inspectedVideoContext = inspected.promptBlock;
         imagePaths.push(...inspected.imagePaths);
@@ -308,8 +309,11 @@ export async function runAgentTurn(
         imagePaths: imagePaths.length > 0 ? imagePaths : undefined,
       });
     } catch (err) {
-      const reason = err instanceof Error ? err.message : "Agent request failed";
       const errDb = readDb();
+      const reason = scrubSecretsFromText(
+        err instanceof Error ? err.message : "Agent request failed",
+        errDb.settings
+      );
       errDb.messages.push({
         id: makeId("msg"),
         cardId: activeCardId,
@@ -318,7 +322,7 @@ export async function runAgentTurn(
         createdAt: new Date().toISOString(),
       });
       writeDb(errDb);
-      throw err;
+      throw new Error(reason);
     }
 
     // Keep chat replies strictly conversational - do NOT blindly overwrite

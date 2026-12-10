@@ -1,7 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
 
 UPSTREAM="https://github.com/Ownvero/nextdraft.git"
+if [[ "$(git rev-parse --show-toplevel 2>/dev/null)" != "$(pwd -P)" ]]; then
+  echo "This installation came from a source archive. See README.md for archive upgrades." >&2
+  exit 1
+fi
+
+LOCK="$(git rev-parse --absolute-git-dir)/nextdraft-update.lock"
+if ! mkdir "$LOCK"; then
+  echo "An update is already active or an interrupted update needs inspection. See README.md." >&2
+  exit 1
+fi
+trap 'rmdir "$LOCK"' EXIT
+
 echo "Checking Nextdraft updates from Ownvero/nextdraft..."
 echo "(Your data/db.json, data/brain/*.md and videos are git-ignored and untouched.)"
 
@@ -11,20 +24,23 @@ if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
 fi
 
 git fetch --no-tags --quiet "$UPSTREAM" main
-if git merge-base --is-ancestor FETCH_HEAD HEAD; then
+PREV="$(git rev-parse HEAD)"
+INCOMING="$(git rev-parse FETCH_HEAD)"
+if git merge-base --is-ancestor "$INCOMING" "$PREV"; then
   echo "Already up to date."
   exit 0
 fi
-if ! git merge-base --is-ancestor HEAD FETCH_HEAD; then
+if ! git merge-base --is-ancestor "$PREV" "$INCOMING"; then
   echo "Upstream is not a fast-forward of your copy; refusing to update." >&2
   exit 1
 fi
 
 echo ""
-echo "Incoming changes ($(git rev-parse --short HEAD) -> $(git rev-parse --short FETCH_HEAD)):"
-git log --oneline HEAD..FETCH_HEAD
+echo "Incoming changes (${PREV:0:7} -> $INCOMING):"
+git log --oneline "$PREV..$INCOMING"
 echo ""
-git diff --stat HEAD FETCH_HEAD | tail -n 25
+git diff --stat "$PREV" "$INCOMING" | tail -n 25
+echo "Review the full diff: https://github.com/Ownvero/nextdraft/compare/$PREV...$INCOMING"
 echo ""
 read -r -p "Apply this update? [y/N] " answer
 case "$answer" in
@@ -32,12 +48,21 @@ case "$answer" in
   *) echo "Cancelled."; exit 0 ;;
 esac
 
-PREV="$(git rev-parse HEAD)"
-git merge --ff-only --quiet FETCH_HEAD
+if [[ "$(git rev-parse HEAD)" != "$PREV" || -n "$(git status --porcelain --untracked-files=no)" ]]; then
+  echo "Your checkout changed during review. Run the update again." >&2
+  exit 1
+fi
+
+git merge --ff-only --no-overwrite-ignore --quiet "$INCOMING"
 if ! npm ci --ignore-scripts --no-audit --no-fund; then
   echo "Dependency install failed; rolling back to ${PREV:0:7}." >&2
-  git reset --keep "$PREV"
-  npm ci --ignore-scripts --no-audit --no-fund || true
+  if [[ "$(git rev-parse HEAD)" != "$INCOMING" ]] || ! git reset --keep "$PREV"; then
+    echo "Could not restore the previous commit ($PREV). Keep your changes and inspect git status." >&2
+    exit 1
+  fi
+  if ! npm ci --ignore-scripts --no-audit --no-fund; then
+    echo "Code was restored to ${PREV:0:7}, but reinstalling its dependencies failed." >&2
+  fi
   exit 1
 fi
 

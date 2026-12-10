@@ -1,4 +1,6 @@
 import { execFile } from "node:child_process";
+import { mkdir, realpath, rmdir } from "node:fs/promises";
+import path from "node:path";
 import { promisify } from "node:util";
 import { NextResponse } from "next/server";
 
@@ -8,6 +10,7 @@ export const dynamic = "force-dynamic";
 const execFileAsync = promisify(execFile);
 const UPSTREAM_REPO = "Ownvero/nextdraft";
 const UPSTREAM_URL = `https://github.com/${UPSTREAM_REPO}.git`;
+const SHA_RE = /^[0-9a-f]{40}$/;
 
 async function git(args: string[]): Promise<string> {
   const { stdout } = await execFileAsync("git", args, {
@@ -17,21 +20,28 @@ async function git(args: string[]): Promise<string> {
   return stdout.trim();
 }
 
-export async function GET() {
+async function isStudioCheckout(): Promise<boolean> {
   try {
-    let localSha = "";
-    let localFullSha = "";
-    try {
-      localSha = await git(["rev-parse", "--short", "HEAD"]);
-      localFullSha = await git(["rev-parse", "HEAD"]);
-    } catch {
-      return NextResponse.json({
-        supported: false,
-        upToDate: true,
-        repoUrl: `https://github.com/${UPSTREAM_REPO}`,
-        message: "Not a git checkout.",
-      });
-    }
+    const topLevel = await git(["rev-parse", "--show-toplevel"]);
+    return (await realpath(topLevel)) === (await realpath(process.cwd()));
+  } catch {
+    return false;
+  }
+}
+
+export async function GET() {
+  if (!(await isStudioCheckout())) {
+    return NextResponse.json({
+      supported: false,
+      upToDate: true,
+      repoUrl: `https://github.com/${UPSTREAM_REPO}`,
+      message: "Source archive installation. See the README for archive upgrades.",
+    });
+  }
+
+  try {
+    const localFullSha = await git(["rev-parse", "HEAD"]);
+    const localSha = localFullSha.slice(0, 7);
 
     const res = await fetch(
       `https://api.github.com/repos/${UPSTREAM_REPO}/commits/main`,
@@ -64,10 +74,9 @@ export async function GET() {
     };
 
     const remoteFullSha = json.sha || "";
+    if (!SHA_RE.test(remoteFullSha)) throw new Error("Invalid upstream commit");
     const remoteSha = remoteFullSha.slice(0, 7);
-    const upToDate =
-      Boolean(remoteFullSha) &&
-      (localFullSha === remoteFullSha || localSha === remoteSha);
+    const upToDate = localFullSha === remoteFullSha;
 
     // Reviewable summary of what would change (GitHub compare API).
     let changedFiles: string[] = [];
@@ -110,20 +119,25 @@ export async function GET() {
       latestDate: json.commit?.committer?.date || "",
       repoUrl: `https://github.com/${UPSTREAM_REPO}`,
     });
-  } catch (err) {
+  } catch {
     return NextResponse.json({
       supported: true,
       upToDate: true,
       repoUrl: `https://github.com/${UPSTREAM_REPO}`,
-      error: err instanceof Error ? err.message : "Could not check for updates",
+      error: "Could not check for updates. Verify connectivity and checkout status.",
     });
   }
 }
 
-const SHA_RE = /^[0-9a-f]{40}$/;
-
 async function trackedChanges(): Promise<string> {
   return git(["status", "--porcelain", "--untracked-files=no"]);
+}
+
+async function installDependencies(): Promise<void> {
+  await execFileAsync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
+    cwd: process.cwd(),
+    timeout: 300_000,
+  });
 }
 
 /**
@@ -149,15 +163,28 @@ export async function POST(req: Request) {
     );
   }
 
-  let previousSha = "";
+  if (!(await isStudioCheckout())) {
+    return NextResponse.json({ error: "Source archive installation. See the README for archive upgrades." }, { status: 409 });
+  }
+
+  let updateLock: string | undefined;
   try {
+    const lock = path.join(await git(["rev-parse", "--absolute-git-dir"]), "nextdraft-update.lock");
+    try {
+      await mkdir(lock);
+      updateLock = lock;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+      return NextResponse.json({ error: "An update is already active or an interrupted update needs inspection. See the README." }, { status: 409 });
+    }
+
     if (await trackedChanges()) {
       return NextResponse.json(
         { error: "You have local edits to Nextdraft's source files. Commit or stash them, then update from Terminal with ./update.sh." },
         { status: 409 }
       );
     }
-    previousSha = await git(["rev-parse", "HEAD"]);
+    const previousSha = await git(["rev-parse", "HEAD"]);
     await git(["fetch", "--no-tags", "--quiet", UPSTREAM_URL, "main"]);
     const fetched = await git(["rev-parse", "FETCH_HEAD"]);
     if (fetched !== expectedSha) {
@@ -177,28 +204,29 @@ export async function POST(req: Request) {
 
     const lockBefore = await git(["rev-parse", `${previousSha}:package-lock.json`]).catch(() => "");
     const lockAfter = await git(["rev-parse", `${fetched}:package-lock.json`]).catch(() => "");
-    await git(["merge", "--ff-only", "--quiet", fetched]);
+    if (await git(["rev-parse", "HEAD"]) !== previousSha || await trackedChanges()) {
+      return NextResponse.json({ error: "Your checkout changed during review. Check for updates again." }, { status: 409 });
+    }
+    await git(["merge", "--ff-only", "--no-overwrite-ignore", "--quiet", fetched]);
 
     let installedDeps = false;
     if (lockBefore !== lockAfter) {
       try {
-        await execFileAsync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
-          cwd: process.cwd(),
-          timeout: 300_000,
-        });
+        await installDependencies();
         installedDeps = true;
-      } catch (installErr) {
-        // Roll back to the version that was working.
-        await git(["reset", "--keep", previousSha]).catch(() => {});
-        await execFileAsync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
-          cwd: process.cwd(),
-          timeout: 300_000,
-        }).catch(() => {});
-        throw new Error(
-          `Dependency install failed, so the update was rolled back to ${previousSha.slice(0, 7)} (${
-            installErr instanceof Error ? installErr.message.split("\n")[0] : "npm ci failed"
-          })`
-        );
+      } catch {
+        try {
+          if (await git(["rev-parse", "HEAD"]) !== fetched) throw new Error("Checkout changed");
+          await git(["reset", "--keep", previousSha]);
+        } catch {
+          return NextResponse.json({ error: `Dependency install failed and code could not be restored to ${previousSha.slice(0, 7)}. Inspect your checkout in Terminal.` }, { status: 500 });
+        }
+        try {
+          await installDependencies();
+        } catch {
+          return NextResponse.json({ error: `Code was restored to ${previousSha.slice(0, 7)}, but reinstalling its dependencies failed. Run npm ci after resolving the install issue.` }, { status: 500 });
+        }
+        return NextResponse.json({ error: `Dependency install failed. Restored code and dependencies for ${previousSha.slice(0, 7)}.` }, { status: 500 });
       }
     }
 
@@ -210,8 +238,9 @@ export async function POST(req: Request) {
       installedDeps,
       message: `Updated ${previousSha.slice(0, 7)} → ${newSha}${installedDeps ? " and reinstalled packages from the lockfile" : ""}. Restart Nextdraft to use it.`,
     });
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : "Could not apply the update";
-    return NextResponse.json({ error: msg }, { status: 500 });
+  } catch {
+    return NextResponse.json({ error: "Could not apply the update. Inspect git status and check for file conflicts or connectivity issues." }, { status: 500 });
+  } finally {
+    if (updateLock) await rmdir(updateLock).catch(() => {});
   }
 }

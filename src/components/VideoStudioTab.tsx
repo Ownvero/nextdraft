@@ -237,7 +237,7 @@ export default function VideoStudioTab({
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt, role: "editor" }),
+        body: JSON.stringify({ prompt, role: "editor", cardId: card.id }),
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Video Editor Agent failed");

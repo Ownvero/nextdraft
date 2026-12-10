@@ -4,6 +4,7 @@ import {
   SESSION_HEADER,
   SESSION_QUERY_PARAM,
   getOrCreateSessionToken,
+  makeWrapperProof,
   tokensMatch,
 } from "@/lib/session";
 
@@ -77,6 +78,15 @@ export function middleware(req: NextRequest) {
     expected = getOrCreateSessionToken();
   } catch {
     return NextResponse.json({ error: "Session store unavailable." }, { status: 500 });
+  }
+
+  // The Mac wrapper checks it is talking to its own studio before sending a token.
+  if (pathname === "/api/session/probe" && req.method === "GET") {
+    const proof = makeWrapperProof(expected, searchParams.get("challenge"));
+    if (!proof) return new NextResponse(null, { status: 400 });
+    return new NextResponse(null, {
+      headers: { "cache-control": "no-store", "x-nextdraft-wrapper-proof": proof },
+    });
   }
 
   const queryToken = searchParams.get(SESSION_QUERY_PARAM);

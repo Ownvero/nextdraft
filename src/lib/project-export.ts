@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { callLlm } from "./llm";
+import { isInside, resolveSafeFile, type MediaKind } from "./safe-paths";
 import type { SpeechSegment, VideoMeta } from "./types";
-import { EXPORTS_DIR, ensureMediaDirs, probeVideo } from "./video-engine";
+import { EXPORTS_DIR, MEDIA_ROOT, RENDERS_DIR, ensureMediaDirs, probeVideo } from "./video-engine";
 
 const execFileAsync = promisify(execFile);
 
@@ -251,6 +252,23 @@ function stripSrtOrVtt(raw: string): string {
     .trim();
 }
 
+// Cutter can write its workspace. The export process must not follow those
+// files outside it or read a special file under the server's privileges.
+function readProjectText(file: string, directory: string): string {
+  const realFile = fs.realpathSync(file);
+  if (!isInside(realFile, directory)) throw new Error("Export metadata is outside its workspace.");
+  const fd = fs.openSync(realFile, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW | fs.constants.O_NONBLOCK);
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 16 * 1024 * 1024) {
+      throw new Error("Invalid export metadata file.");
+    }
+    return fs.readFileSync(fd, "utf8");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 function readTranscriptFromWorkDir(workDir?: string): string {
   if (!workDir || !fs.existsSync(workDir)) return "";
   const candidates: string[] = [];
@@ -302,7 +320,7 @@ function readTranscriptFromWorkDir(workDir?: string): string {
 
   for (const file of candidates) {
     try {
-      const raw = fs.readFileSync(file, "utf-8");
+      const raw = readProjectText(file, workDir);
       if (file.endsWith(".json")) {
         const parsed = JSON.parse(raw) as
           | {
@@ -371,7 +389,7 @@ function readSourceTimedWordsFromWorkDir(workDir?: string): TimedWord[] {
   for (const file of candidates) {
     if (!fs.existsSync(file)) continue;
     try {
-      const data = JSON.parse(fs.readFileSync(file, "utf-8")) as {
+      const data = JSON.parse(readProjectText(file, workDir)) as {
         words?: { w?: string; text?: string; src?: number; start?: number; end?: number }[];
         transcription?: {
           offsets?: { from?: number; to?: number };
@@ -500,7 +518,13 @@ async function prepareSelfContainedOverlay(
   overlayPath: string,
   referenceVideoPath?: string
 ): Promise<string> {
-  const workSub = path.join(workDir, "work");
+  let workSub: string;
+  try {
+    workSub = fs.realpathSync(path.join(workDir, "work"));
+    if (!isInside(workSub, workDir)) return overlayPath;
+  } catch {
+    return overlayPath;
+  }
   const fcPath = path.join(workSub, "final.fc");
   const cutPath = path.join(workSub, "cut.mov");
   const maskPath = path.join(workSub, "mask.png");
@@ -528,16 +552,14 @@ async function prepareSelfContainedOverlay(
   ];
 
   let fc = "";
-  if (fs.existsSync(fcPath)) {
-    try {
-      fc = fs.readFileSync(fcPath, "utf-8");
-    } catch {}
-  }
+  try {
+    fc = readProjectText(fcPath, workSub);
+  } catch {}
 
   const hasInset =
     fc.includes("alphamerge") &&
-    fs.existsSync(cutPath) &&
-    fs.existsSync(maskPath);
+    fs.lstatSync(cutPath, { throwIfNoEntry: false })?.isFile() &&
+    fs.lstatSync(maskPath, { throwIfNoEntry: false })?.isFile();
   const scaleMatch = hasInset
     ? fc.match(/scale=(\d+):(\d+),format=rgba\[ins\]/)
     : null;
@@ -552,7 +574,7 @@ async function prepareSelfContainedOverlay(
 
   try {
     if (
-      fs.existsSync(cachedPath) &&
+      fs.lstatSync(cachedPath, { throwIfNoEntry: false })?.isFile() &&
       fs.statSync(cachedPath).size > 100_000 &&
       fs.statSync(cachedPath).mtimeMs >= fs.statSync(overlayPath).mtimeMs
     ) {
@@ -560,65 +582,38 @@ async function prepareSelfContainedOverlay(
     }
   } catch {}
 
-  // Case 1: Composite PiP inset into overlay + match color space tags
-  if (scaleMatch && ovMatch) {
-    const [, w, h] = scaleMatch;
-    const [, x, y, enableExpr] = ovMatch;
+  async function renderOverlay(args: string[], timeout: number): Promise<boolean> {
+    // Replace the cache entry only after FFmpeg successfully writes a new file.
+    const output = path.join(workSub, `overlay-nle-${crypto.randomUUID()}.mov`);
     try {
-      await execFileAsync(
-        "ffmpeg",
-        [
-          "-y",
-          "-i",
-          overlayPath,
-          "-i",
-          cutPath,
-          "-i",
-          maskPath,
-          "-filter_complex",
-          `[1:v]scale=${w}:${h},format=rgba[ins];[ins][2:v]alphamerge[insm];[0:v]format=rgba[ov];[ov][insm]overlay=${x}:${y}:enable='${enableExpr}':format=auto`,
-          "-c:v",
-          "prores_ks",
-          "-profile:v",
-          "4444",
-          "-pix_fmt",
-          "yuva444p10le",
-          ...colorArgs,
-          "-an",
-          cachedPath,
-        ],
-        { env: EXEC_ENV, timeout: 120_000 }
-      );
-      if (fs.existsSync(cachedPath) && fs.statSync(cachedPath).size > 100_000) {
-        return cachedPath;
-      }
+      await execFileAsync("ffmpeg", ["-n", ...args, output], { env: EXEC_ENV, timeout });
+      if (fs.statSync(output).size <= 100_000) return false;
+      fs.renameSync(output, cachedPath);
+      return true;
     } catch {
-      // Fall back below
+      return false;
+    } finally {
+      try { fs.rmSync(output, { force: true }); } catch {}
     }
   }
 
-  // Case 2: No PiP inset, but overlay lacks matching color tags (prevents grey white-cards on HDR HLG footage)
-  try {
-    await execFileAsync(
-      "ffmpeg",
-      [
-        "-y",
-        "-i",
-        overlayPath,
-        "-c:v",
-        "copy",
-        ...colorArgs,
-        "-an",
-        cachedPath,
-      ],
-      { env: EXEC_ENV, timeout: 30_000 }
-    );
-    if (fs.existsSync(cachedPath) && fs.statSync(cachedPath).size > 100_000) {
-      return cachedPath;
-    }
-  } catch {}
+  // Case 1: Composite PiP inset into overlay + match color space tags
+  if (scaleMatch && ovMatch && /^[a-z0-9_(),. +*/<>=!-]+$/i.test(ovMatch[3])) {
+    const [, w, h] = scaleMatch;
+    const [, x, y, enableExpr] = ovMatch;
+    const filter = `[1:v]scale=${w}:${h},format=rgba[ins];[ins][2:v]alphamerge[insm];[0:v]format=rgba[ov];[ov][insm]overlay=${x}:${y}:enable='${enableExpr}':format=auto`;
+    if (await renderOverlay([
+      "-i", overlayPath, "-i", cutPath, "-i", maskPath,
+      "-filter_complex", filter,
+      "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le",
+      ...colorArgs, "-an",
+    ], 120_000)) return cachedPath;
+  }
 
-  return overlayPath;
+  // Case 2: No PiP inset, but overlay lacks matching color tags (prevents grey white-cards on HDR HLG footage)
+  return await renderOverlay(["-i", overlayPath, "-c:v", "copy", ...colorArgs, "-an"], 30_000)
+    ? cachedPath
+    : overlayPath;
 }
 
 async function computeAudioEnvelopeDb(params: {
@@ -689,6 +684,7 @@ async function computeAudioEnvelopeDb(params: {
 
 async function discoverCutterTimeline(params: {
   workDir?: string;
+  primaryVideoPath: string;
   footagePaths: string[];
   fallbackDurationSec: number;
 }): Promise<DiscoveredCutterTimeline> {
@@ -701,6 +697,28 @@ async function discoverCutterTimeline(params: {
   };
 
   if (!workDir || !fs.existsSync(workDir)) return result;
+  const workspace = path.resolve(workDir);
+
+  const approvedMedia = [params.primaryVideoPath, ...footagePaths].flatMap((file) => {
+    try {
+      const real = fs.realpathSync(file);
+      return [{ real, isDirectory: fs.statSync(real).isDirectory() }];
+    } catch {
+      return [];
+    }
+  });
+
+  function resolveTimelineMedia(file: unknown, kinds: MediaKind[]): string | undefined {
+    if (typeof file !== "string" || !path.isAbsolute(file)) return;
+    try {
+      const real = fs.realpathSync(file);
+      if (!isInside(real, workspace) && !approvedMedia.some((entry) =>
+        entry.real === real || (entry.isDirectory && isInside(real, entry.real)))) return;
+      return resolveSafeFile(real, kinds);
+    } catch {
+      return;
+    }
+  }
 
   // 1. Explicit edit_manifest.json written by Cutter (preferred when present)
   const manifestCandidates = [
@@ -710,7 +728,7 @@ async function discoverCutterTimeline(params: {
   for (const mf of manifestCandidates) {
     if (!fs.existsSync(mf)) continue;
     try {
-      const m = JSON.parse(fs.readFileSync(mf, "utf-8")) as {
+      const m = JSON.parse(readProjectText(mf, workspace)) as {
         rawVideoPath?: string;
         segments?: unknown;
         overlays?: {
@@ -730,18 +748,17 @@ async function discoverCutterTimeline(params: {
         }[];
       };
 
-      if (m.rawVideoPath && fs.existsSync(m.rawVideoPath)) {
-        result.rawVideoPath = path.resolve(m.rawVideoPath);
-      }
+      result.rawVideoPath = resolveTimelineMedia(m.rawVideoPath, ["video"]);
       result.segments = parseSegmentsRaw(m.segments);
 
       for (const ov of m.overlays || []) {
-        if (!ov.path || !fs.existsSync(ov.path)) continue;
+        const file = resolveTimelineMedia(ov.path, ["video"]);
+        if (!file) continue;
         try {
-          const meta = await probeVideo(ov.path);
+          const meta = await probeVideo(file);
           result.overlays.push({
-            filePath: path.resolve(ov.path),
-            label: ov.label || path.parse(ov.path).name,
+            filePath: file,
+            label: ov.label || path.parse(file).name,
             startSec: Math.max(0, Number(ov.startSec || 0)),
             durationSec: Number(ov.durationSec || meta.duration || fallbackDurationSec),
             meta,
@@ -750,21 +767,24 @@ async function discoverCutterTimeline(params: {
       }
 
       for (const mu of m.music || []) {
-        if (!mu.path || !fs.existsSync(mu.path)) continue;
+        const file = resolveTimelineMedia(mu.path, ["audio"]);
+        if (!file) continue;
         try {
-          const meta = await probeVideo(mu.path);
+          const meta = await probeVideo(file);
+          const durationSec = Number(mu.durationSec || meta.duration || fallbackDurationSec);
+          if (!Number.isFinite(durationSec) || durationSec <= 0) continue;
           result.music.push({
-            filePath: path.resolve(mu.path),
-            label: mu.label || path.basename(mu.path),
+            filePath: file,
+            label: mu.label || path.basename(file),
             startSec: Math.max(0, Number(mu.startSec || 0)),
-            durationSec: Number(mu.durationSec || meta.duration || fallbackDurationSec),
+            durationSec,
             gainDb: Number.isFinite(mu.gainDb) ? Number(mu.gainDb) : -16,
             fadeIn: Number.isFinite(mu.fadeIn) ? Number(mu.fadeIn) : 0.6,
             fadeOut: Number.isFinite(mu.fadeOut) ? Number(mu.fadeOut) : 1.5,
           });
         } catch {}
       }
-      if (result.segments.length > 0 || result.overlays.length > 0) {
+      if (result.segments.length > 0 || result.overlays.length > 0 || result.music.length > 0) {
         return result;
       }
     } catch {}
@@ -780,7 +800,7 @@ async function discoverCutterTimeline(params: {
   for (const sf of segCandidates) {
     if (!fs.existsSync(sf)) continue;
     try {
-      const parsed = JSON.parse(fs.readFileSync(sf, "utf-8")) as
+      const parsed = JSON.parse(readProjectText(sf, workspace)) as
         | unknown[]
         | { segs?: unknown[]; segments?: unknown[] };
       const rawList = Array.isArray(parsed)
@@ -798,7 +818,7 @@ async function discoverCutterTimeline(params: {
     const fcPath = path.join(workDir, "work", "cut.fc");
     if (fs.existsSync(fcPath)) {
       try {
-        const fc = fs.readFileSync(fcPath, "utf-8");
+        const fc = readProjectText(fcPath, workspace);
         const matches = Array.from(fc.matchAll(/\[0:v\]trim=([0-9.]+):([0-9.]+)/g));
         for (const m of matches) {
           const s = Number(m[1]);
@@ -839,8 +859,9 @@ async function discoverCutterTimeline(params: {
     path.join(workDir, "work", "overlay.mov"),
     path.join(workDir, "overlay.mov"),
   ];
-  for (const ovPath of overlayCandidates) {
-    if (!fs.existsSync(ovPath)) continue;
+  for (const candidate of overlayCandidates) {
+    const ovPath = resolveTimelineMedia(candidate, ["video"]);
+    if (!ovPath) continue;
     try {
       const resolvedOv = await prepareSelfContainedOverlay(
         workDir,
@@ -882,7 +903,8 @@ async function discoverCutterTimeline(params: {
       for (const name of entries) {
         const ext = path.extname(name).toLowerCase();
         if (!nativeAudioExts.includes(ext)) continue;
-        const full = path.join(dir, name);
+        const full = resolveTimelineMedia(path.join(dir, name), ["audio"]);
+        if (!full) continue;
         try {
           const meta = await probeVideo(full);
           if (meta.duration > 1) {
@@ -1097,15 +1119,14 @@ export async function deriveSmartProjectTitle(params: {
   summary?: string;
   fallbackTitle?: string;
 }): Promise<{ title: string; transcript?: string }> {
-  const cachedTitlePath =
-    params.workDir && fs.existsSync(params.workDir)
-      ? path.join(params.workDir, "work", "export_title.txt")
-      : "";
+  const workDir = params.workDir;
+  const titleDirectory = workDir && fs.existsSync(workDir) ? path.join(workDir, "work") : undefined;
+  const cachedTitlePath = titleDirectory && path.join(titleDirectory, "export_title.txt");
 
-  if (cachedTitlePath && fs.existsSync(cachedTitlePath)) {
+  if (cachedTitlePath && workDir) {
     try {
       const cached = sanitizeGeneratedTitle(
-        fs.readFileSync(cachedTitlePath, "utf-8")
+        readProjectText(cachedTitlePath, workDir)
       );
       if (cached && cached.length >= 3) {
         return {
@@ -1117,18 +1138,33 @@ export async function deriveSmartProjectTitle(params: {
   }
 
   const saveCachedTitle = (title: string) => {
-    if (!cachedTitlePath || !title) return;
+    if (!workDir || !titleDirectory || !title) return;
+    let tempPath: string | undefined;
     try {
-      fs.mkdirSync(path.dirname(cachedTitlePath), { recursive: true });
-      fs.writeFileSync(cachedTitlePath, title + "\n", "utf-8");
-    } catch {}
+      fs.mkdirSync(titleDirectory, { recursive: true });
+      const realDirectory = fs.realpathSync(titleDirectory);
+      if (!isInside(realDirectory, workDir)) return;
+      tempPath = path.join(realDirectory, `.export-title-${crypto.randomUUID()}.tmp`);
+      fs.writeFileSync(tempPath, title + "\n", { encoding: "utf8", flag: "wx", mode: 0o600 });
+      fs.renameSync(tempPath, path.join(realDirectory, "export_title.txt"));
+    } catch {
+      // The cached title is optional.
+    } finally {
+      if (tempPath) {
+        try { fs.rmSync(tempPath, { force: true }); } catch {}
+      }
+    }
   };
 
   let transcript = (params.existingTranscript || "").trim();
 
-  if (!transcript && params.srtPath && fs.existsSync(params.srtPath)) {
+  if (!transcript && params.srtPath) {
     try {
-      transcript = stripSrtOrVtt(fs.readFileSync(params.srtPath, "utf-8"));
+      const captions = resolveSafeFile(params.srtPath, ["subtitle"]);
+      const renders = fs.realpathSync(RENDERS_DIR);
+      if (renders === path.join(fs.realpathSync(MEDIA_ROOT), "renders")) {
+        transcript = stripSrtOrVtt(readProjectText(captions, renders));
+      }
     } catch {}
   }
 
@@ -1794,11 +1830,7 @@ function buildBangOnEditorProject(params: {
   music: MusicLayer[];
   words: TimedWord[];
   audioEnvelope?: number[] | null;
-}): {
-  projectJson: string;
-  primaryAssetId: string;
-  analysisJson?: string;
-} {
+}) {
   const {
     title,
     primary,
@@ -1830,27 +1862,39 @@ function buildBangOnEditorProject(params: {
     };
   });
 
-  const activeSegments =
-    segments.length > 0
-      ? segments
-      : [{ start: 0, end: Math.max(0.1, primary.meta.duration) }];
+  const sourceDuration = Math.max(0.1, primary.meta.duration);
+  const sourceSegments = segments
+    .map(({ start, end }) => ({ start: Math.max(0, start), end: Math.min(sourceDuration, end) }))
+    .filter(({ start, end }) => Number.isFinite(start) && Number.isFinite(end) && end > start);
+  const activeSegments = sourceSegments.length > 0 ? sourceSegments : [{ start: 0, end: sourceDuration }];
 
-  const clips = activeSegments.map((seg) => {
-    const srcIn = Math.max(0, Number(seg.start));
-    const srcOut = Math.min(
-      Math.max(0.1, primary.meta.duration),
-      Math.max(srcIn + 0.04, Number(seg.end))
-    );
-    return {
-      assetId: primaryAssetId,
-      id: crypto.randomUUID().toUpperCase(),
-      srcIn,
-      srcOut,
-    };
-  });
+  const clips = activeSegments.map(({ start, end }) => ({
+    assetId: primaryAssetId,
+    id: crypto.randomUUID().toUpperCase(),
+    srcIn: start,
+    srcOut: end,
+  }));
 
   const totalCutDuration = clips.reduce((acc, c) => acc + (c.srcOut - c.srcIn), 0);
-  const firstAnchorSource = clips[0]?.srcIn ?? 0;
+
+  // Cutter places layers in timeline time. Bang On Pro pins them to a kept source frame.
+  function placeLayer(startSec: number, durationSec: number) {
+    if (!Number.isFinite(startSec) || !Number.isFinite(durationSec) || durationSec <= 0) return;
+    const start = Math.max(0, startSec);
+    if (start >= totalCutDuration) return;
+    let remaining = start;
+    for (const clip of clips) {
+      const length = clip.srcOut - clip.srcIn;
+      if (remaining < length) {
+        return {
+          anchorAsset: primaryAssetId,
+          anchorSource: clip.srcIn + remaining,
+          duration: Math.min(totalCutDuration - start, durationSec),
+        };
+      }
+      remaining -= length;
+    }
+  }
 
   // Compute removed gaps between cuts so Bang On Editor's Cuts tab lets the editor restore them
   const removed: {
@@ -1890,19 +1934,21 @@ function buildBangOnEditorProject(params: {
   }
 
   // Separate editable purple Graphics track (G) for ProRes 4444 alpha overlays
-  const graphics = overlays.map((ov) => ({
-    anchorAsset: primaryAssetId,
-    anchorSource: firstAnchorSource,
-    brief: `Motion graphics layer (${ov.label})`,
-    captions: false,
-    duration: Math.min(totalCutDuration, Math.max(0.1, ov.durationSec)),
-    id: `g${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`,
-    label: ov.label,
-    movie: path.resolve(ov.filePath),
-    revisions: [],
-    status: "ready",
-    version: 1,
-  }));
+  const graphics = overlays.flatMap((ov) => {
+    const placement = placeLayer(ov.startSec, Math.min(ov.meta.duration, ov.durationSec));
+    if (!placement) return [];
+    return [{
+      ...placement,
+      brief: `Motion graphics layer (${ov.label})`,
+      captions: false,
+      id: `g${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`,
+      label: ov.label,
+      movie: path.resolve(ov.filePath),
+      revisions: [],
+      status: "ready",
+      version: 1,
+    }];
+  });
 
   // Separate editable A2 Music track
   const soundFiles = music.map((mu) => ({
@@ -1910,19 +1956,21 @@ function buildBangOnEditorProject(params: {
     path: path.resolve(mu.filePath),
   }));
 
-  const sounds = music.map((mu) => ({
-    anchorAsset: primaryAssetId,
-    anchorSource: firstAnchorSource,
-    duckDb: 4,
-    duration: Math.min(totalCutDuration, Math.max(0.1, mu.durationSec)),
-    fadeIn: mu.fadeIn,
-    fadeOut: mu.fadeOut,
-    gainDb: mu.gainDb,
-    id: `s${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`,
-    kind: "music",
-    path: path.resolve(mu.filePath),
-    srcIn: 0,
-  }));
+  const sounds = music.flatMap((mu) => {
+    const placement = placeLayer(mu.startSec, mu.durationSec);
+    if (!placement) return [];
+    return [{
+      ...placement,
+      duckDb: 4,
+      fadeIn: mu.fadeIn,
+      fadeOut: mu.fadeOut,
+      gainDb: mu.gainDb,
+      id: `s${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`,
+      kind: "music",
+      path: path.resolve(mu.filePath),
+      srcIn: 0,
+    }];
+  });
 
   const projectObj = {
     aspectRatio: "source",
@@ -1983,7 +2031,7 @@ function buildBangOnEditorProject(params: {
   }
 
   return {
-    projectJson: JSON.stringify(projectObj, null, 2) + "\n",
+    project: projectObj,
     primaryAssetId,
     analysisJson,
   };
@@ -2003,16 +2051,14 @@ export async function exportVideoProject(params: {
 }): Promise<ProjectExportResult> {
   ensureMediaDirs();
 
-  const resolvedFallbackVideo = path.resolve(params.primaryVideoPath);
-  if (!fs.existsSync(resolvedFallbackVideo)) {
-    throw new Error(`Video file not found: ${resolvedFallbackVideo}`);
-  }
+  const resolvedFallbackVideo = resolveSafeFile(params.primaryVideoPath, ["video"]);
 
   const fallbackMeta = await probeVideo(resolvedFallbackVideo);
 
   // Discover editable multi-track layers from Cutter's workDir (raw video + cuts + overlays + music + word timestamps)
   const discovered = await discoverCutterTimeline({
     workDir: params.workDir,
+    primaryVideoPath: resolvedFallbackVideo,
     footagePaths: params.extraFootagePaths || [],
     fallbackDurationSec: fallbackMeta.duration,
   });
@@ -2145,11 +2191,6 @@ export async function exportVideoProject(params: {
   }
 
   // Native Bang On Pro project folder containing project.json + cache/<assetId>/analysis.json
-  const projectDir = path.join(EXPORTS_DIR, `${slug}-bangon-pro`);
-  if (!fs.existsSync(projectDir)) {
-    fs.mkdirSync(projectDir, { recursive: true });
-  }
-  const outPath = path.join(projectDir, "project.json");
   const audioEnvelope = effectivePrimaryMeta.hasAudio
     ? await computeAudioEnvelopeDb({
         audioSourcePath: effectivePrimaryPath,
@@ -2168,7 +2209,10 @@ export async function exportVideoProject(params: {
     words: discovered.words,
     audioEnvelope,
   });
-  fs.writeFileSync(outPath, built.projectJson, "utf-8");
+  // Each export is a new editable project. An older export may contain edits and caches.
+  const projectDir = fs.mkdtempSync(path.join(EXPORTS_DIR, `${slug}-bangon-pro-`));
+  const outPath = path.join(projectDir, "project.json");
+  fs.writeFileSync(outPath, JSON.stringify(built.project, null, 2) + "\n", "utf-8");
 
   if (built.analysisJson) {
     const cacheDir = path.join(projectDir, "cache", built.primaryAssetId);
@@ -2192,9 +2236,9 @@ export async function exportVideoProject(params: {
       outPath
     )}&download=1&filename=${encodeURIComponent(downloadFilename)}`,
     clipCount: 1 + extraClips.length,
-    cutCount,
-    hasOverlayTrack: discovered.overlays.length > 0,
-    hasMusicTrack: discovered.music.length > 0,
+    cutCount: built.project.clips.length,
+    hasOverlayTrack: built.project.graphics.length > 0,
+    hasMusicTrack: built.project.sounds.length > 0,
     width: effectivePrimaryMeta.width,
     height: effectivePrimaryMeta.height,
     fps: effectivePrimaryMeta.fps,

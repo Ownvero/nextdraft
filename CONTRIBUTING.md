@@ -10,16 +10,23 @@ released under the same licence.
 
 ## Development
 
+Use Node.js 24 LTS and install FFmpeg, including FFprobe, for the interop and media tests.
+
 ```bash
-npm ci && npm run typecheck && npm test && npx next build
+npm ci --ignore-scripts
+npm run typecheck
+npm test
+npm run build
+npm audit --audit-level=high
+bash -n setup.sh && bash -n update.sh && bash -n scripts/build-mac-app.sh
 ```
 
-All checks must pass before a pull request is reviewed.
+Include local results in the pull request, with any checks you could not run. Test wrapper changes on macOS with the Xcode Command Line Tools.
 
 ## Pull requests
 
 - Keep each pull request focused on one change and describe how you tested it.
 - Add or update tests for behaviour changes, especially anything touching files, credentials,
   external processes or network access.
-- Never commit secrets, personal data, `data/` contents, media files or build output.
+- Keep credentials, local workspace data, original media and build outputs out of Git. Generic templates and synthetic test fixtures can be committed.
 - Do not add permission-bypass flags (for example `--dangerously-skip-permissions`) to AI CLI calls.

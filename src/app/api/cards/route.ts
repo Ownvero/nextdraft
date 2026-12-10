@@ -28,9 +28,15 @@ export async function PATCH(req: NextRequest) {
   if (idx === -1) {
     return NextResponse.json({ error: "Card not found" }, { status: 404 });
   }
+  // The render routes own these links. Keep any existing links when editing
+  // a card, including if a client sends a full card back as its patch.
+  const patch = { ...body };
+  delete patch.renderedVideoPath;
+  delete patch.srtPath;
+  delete patch.premiereXmlPath;
   db.cards[idx] = {
     ...db.cards[idx],
-    ...body,
+    ...patch,
     id: db.cards[idx].id,
     updatedAt: new Date().toISOString(),
   };

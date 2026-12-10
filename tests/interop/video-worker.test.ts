@@ -3,11 +3,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { PassThrough } from "node:stream";
+import { promisify } from "node:util";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseState, RoleModelConfig, VideoJob } from "@/lib/types";
 
 const mocked = vi.hoisted(() => ({
   spawn: vi.fn(),
+  cliVersion: vi.fn(),
+  verify: vi.fn(),
   readDb: vi.fn<() => DatabaseState>(),
   makeId: vi.fn<(prefix: string) => string>(),
   root: "",
@@ -16,6 +19,7 @@ const mocked = vi.hoisted(() => ({
 vi.mock("node:child_process", async (importOriginal) => ({
   ...await importOriginal<typeof import("node:child_process")>(),
   spawn: mocked.spawn,
+  execFile: Object.assign(vi.fn(), { [promisify.custom]: mocked.cliVersion }),
 }));
 vi.mock("@/lib/store", () => ({
   addCard: vi.fn(),
@@ -26,10 +30,12 @@ vi.mock("@/lib/store", () => ({
 }));
 vi.mock("@/lib/video-engine", async () => {
   mocked.root = fs.mkdtempSync(path.join(os.tmpdir(), "nextdraft-video-worker-"));
-  return { MEDIA_ROOT: mocked.root, probeVideo: async () => ({ duration: 3 }) };
+  return { MEDIA_ROOT: mocked.root };
 });
+vi.mock("@/lib/render-integrity", () => ({ verifyRenderedVideo: mocked.verify }));
 
 import {
+  cancelAutonomousVideoJob,
   recoverInterruptedVideoJobs,
   retryAutonomousVideoJob,
   reviseAutonomousVideoJob,
@@ -56,7 +62,12 @@ beforeEach(() => {
   let id = 0;
   mocked.makeId.mockImplementation((prefix) => `${prefix}-${++id}`);
   child = childProcess();
+  mocked.cliVersion.mockReset().mockResolvedValue({ stdout: "2.1.341 (Claude Code)" });
   mocked.spawn.mockReset().mockReturnValue(child);
+  mocked.verify.mockReset().mockImplementation(async (file: string) => {
+    if (!fs.existsSync(file)) throw new Error("Cutter finished without writing a video.");
+    return 3;
+  });
 });
 
 afterAll(() => {
@@ -68,8 +79,14 @@ describe("Cutter video worker", () => {
     editor("codex-cli", "gpt-6.2-sol");
     const { job, replyMessage } = await startAutonomousVideoJob({ prompt: "Cut this.", cardId: "card" });
     expect(mocked.spawn).toHaveBeenCalledWith("codex", expect.arrayContaining([
-      "exec", "--json", "workspace-write", "--model", "gpt-6.2-sol",
+      "exec", "--json", "--strict-config", "--ignore-user-config", "--model", "gpt-6.2-sol",
     ]), expect.objectContaining({ cwd: job.workDir }));
+    const callArgs = mocked.spawn.mock.calls[0][1] as string[];
+    expect(callArgs).toContain('default_permissions="cutter"');
+    expect(callArgs).toContain('approval_policy="never"');
+    expect(callArgs).toContain('permissions.cutter.network.enabled=false');
+    expect(callArgs.find((arg) => arg.startsWith("permissions.cutter.filesystem=")))
+      .toContain(`${JSON.stringify(job.workDir)}="write"`);
     expect(replyMessage?.model).toBe("codex-cli/gpt-6.2-sol");
     expect(recoverInterruptedVideoJobs().videoJobs[0].status).toBe("running");
 
@@ -77,7 +94,7 @@ describe("Cutter video worker", () => {
     fs.writeFileSync(output, Buffer.alloc(11_000));
     child.emit("close", 0);
     await vi.waitFor(() => expect(db.videoJobs[0]).toMatchObject({
-      status: "completed", outputVideoPath: output, outputDurationSec: 3,
+      status: "completed", outputVideoPath: output, outputDurationSec: 3, outputVersion: 1,
     }));
   });
 
@@ -108,9 +125,17 @@ describe("Cutter video worker", () => {
   it("reports a Claude quota failure, then uses Codex for a revision after switching", async () => {
     editor("claude-cli", "sonnet");
     const { job } = await startAutonomousVideoJob({ prompt: "Cut this.", cardId: "card" });
+    await vi.waitFor(() => expect(mocked.spawn).toHaveBeenCalledTimes(1));
     expect(mocked.spawn.mock.calls[0].slice(0, 2)).toEqual([
       "claude", expect.arrayContaining(["--model", "sonnet"]),
     ]);
+    const claudeArgs = mocked.spawn.mock.calls[0][1] as string[];
+    const settings = JSON.parse(claudeArgs[claudeArgs.indexOf("--settings") + 1]);
+    expect(settings).toMatchObject({
+      disableAllHooks: true,
+      permissions: { blockWritesOutsideWorkingDirectories: true },
+      sandbox: { enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false },
+    });
     child.stdout.write(JSON.stringify({
       type: "result", session_id: "old-session", is_error: true, result: "Weekly limit",
     }) + "\n");
@@ -127,6 +152,98 @@ describe("Cutter video worker", () => {
     expect(args).not.toContain("--resume");
     expect(args.at(-1)).toContain("Make the captions bigger.");
     revision.emit("close", 0);
-    expect(db.videoJobs[0]).toMatchObject({ status: "failed", error: "Cutter finished without writing a video." });
+    await vi.waitFor(() => expect(db.videoJobs[0]).toMatchObject({
+      status: "failed", error: "Cutter finished without writing a video.",
+    }));
+  });
+
+  it("refuses to run Claude Code without the required permission controls", async () => {
+    editor("claude-cli", "sonnet");
+    mocked.cliVersion.mockResolvedValue({ stdout: "2.1.313 (Claude Code)" });
+    await startAutonomousVideoJob({ prompt: "Cut this.", cardId: "card" });
+    await vi.waitFor(() => expect(db.videoJobs[0]).toMatchObject({
+      status: "failed", error: expect.stringContaining("2.1.314 or newer"),
+    }));
+    expect(mocked.spawn).not.toHaveBeenCalled();
+  });
+
+  it("keeps the last successful version and manifest when the revision fails verification", async () => {
+    editor("codex-cli", "default");
+    const { job } = await startAutonomousVideoJob({ prompt: "Cut this.", cardId: "card" });
+    const previousOutput = path.join(job.workDir, "final.mp4");
+    fs.writeFileSync(previousOutput, "first successful output");
+    fs.mkdirSync(path.join(job.workDir, "work"));
+    const previousManifest = path.join(job.workDir, "work", "edit_manifest.json");
+    fs.writeFileSync(previousManifest, "{}");
+    child.emit("close", 0);
+    await vi.waitFor(() => expect(db.videoJobs[0].status).toBe("completed"));
+
+    const revision = childProcess();
+    mocked.spawn.mockReturnValue(revision);
+    reviseAutonomousVideoJob(job.id, "Make the captions bigger.", { expectedCardId: "card" });
+    const cwd = mocked.spawn.mock.calls[1][2].cwd as string;
+    expect(cwd).not.toBe(job.workDir);
+    const oldLookingRender = path.join(cwd, "preview.mp4");
+    fs.writeFileSync(oldLookingRender, "unrelated local media");
+    revision.emit("close", 0);
+    await vi.waitFor(() => expect(db.videoJobs[0]).toMatchObject({
+      status: "failed", workDir: job.workDir, outputVideoPath: previousOutput, outputVersion: 1,
+    }));
+    expect(fs.readFileSync(previousOutput, "utf8")).toBe("first successful output");
+    expect(fs.readFileSync(previousManifest, "utf8")).toBe("{}");
+    expect(mocked.verify.mock.calls[1][0]).toBe(path.join(cwd, "final_v2.mp4"));
+
+    const retry = childProcess();
+    mocked.spawn.mockReturnValue(retry);
+    const { job: restarted } = await retryAutonomousVideoJob(job.id, "card");
+    expect(restarted).toMatchObject({ id: job.id, version: 3, outputVersion: 1, outputVideoPath: previousOutput });
+    cancelAutonomousVideoJob(job.id);
+    retry.emit("close", 1);
+  });
+
+  it("keeps a canceled verification canceled even when the decoder reports success", async () => {
+    editor("codex-cli", "default");
+    const { job } = await startAutonomousVideoJob({ prompt: "Cut this.", cardId: "card" });
+    let finish!: (duration: number) => void;
+    mocked.verify.mockReturnValue(new Promise<number>((resolve) => { finish = resolve; }));
+    child.emit("close", 0);
+    const verificationSignal = mocked.verify.mock.calls[0][3] as AbortSignal;
+    expect(recoverInterruptedVideoJobs().videoJobs[0].status).toBe("running");
+    expect(cancelAutonomousVideoJob(job.id)).toBe(true);
+    expect(verificationSignal.aborted).toBe(true);
+    finish(3);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(db.videoJobs[0].status).toBe("canceled");
+    expect(db.videoJobs[0].outputVideoPath).toBeUndefined();
+  });
+
+  it("terminates the worker process group after the edit timeout", async () => {
+    if (process.platform === "win32") return;
+    editor("codex-cli", "default");
+    const kill = vi.spyOn(process, "kill").mockReturnValue(true);
+    Object.assign(child, { pid: 12345 });
+    vi.useFakeTimers();
+    try {
+      await startAutonomousVideoJob({ prompt: "Cut this.", cardId: "card" });
+      expect(mocked.spawn.mock.calls[0][2].detached).toBe(true);
+      vi.advanceTimersByTime(45 * 60_000);
+      expect(db.videoJobs[0]).toMatchObject({ status: "failed", error: "Cutter exceeded 45 minutes." });
+      expect(kill).toHaveBeenCalledWith(-12345, "SIGTERM");
+      vi.advanceTimersByTime(5000);
+      expect(kill).toHaveBeenCalledWith(-12345, "SIGKILL");
+      child.emit("close", null);
+    } finally {
+      vi.useRealTimers();
+      kill.mockRestore();
+    }
+  });
+
+  it("refuses cross-project retries and revisions before changing any job", async () => {
+    editor("codex-cli", "default");
+    db.videoJobs.push({ id: "job", cardId: "project-a", status: "failed" } as VideoJob);
+    expect(() => reviseAutonomousVideoJob("job", "Change the cut.", { expectedCardId: "project-b" }))
+      .toThrow("Video job not found.");
+    await expect(retryAutonomousVideoJob("job", "project-b")).rejects.toThrow("Video job not found.");
+    expect(mocked.spawn).not.toHaveBeenCalled();
   });
 });

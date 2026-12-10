@@ -51,3 +51,8 @@ export function tokensMatch(candidate: string | null | undefined, expected: stri
   const b = Buffer.from(expected);
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
+
+export function makeWrapperProof(token: string, challenge: string | null): string | null {
+  if (!challenge || !/^[a-f0-9]{32}$/.test(challenge)) return null;
+  return crypto.createHmac("sha256", token).update(`nextdraft-wrapper-probe:${challenge}`).digest("hex");
+}

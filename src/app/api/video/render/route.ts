@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { readDb, writeDb } from "@/lib/store";
+import { scrubCurrentSecrets } from "@/lib/server-redact";
+import { readDb, updateDb } from "@/lib/store";
 import { renderEditedVideo } from "@/lib/video-engine";
 import { UnsafePathError, resolveSafeFile } from "@/lib/safe-paths";
 
@@ -23,6 +24,9 @@ export async function POST(req: NextRequest) {
     const card = body.cardId
       ? db.cards.find((c) => c.id === body.cardId)
       : undefined;
+    if (body.cardId !== undefined && !card) {
+      return NextResponse.json({ error: "Project not found" }, { status: 404 });
+    }
 
     const rawInput = (body.inputPath || card?.footagePath || "").trim();
     if (!rawInput) {
@@ -56,26 +60,23 @@ export async function POST(req: NextRequest) {
       captionStyle: body.captionStyle ?? "bold-yellow",
     });
 
-    let updatedCard = card ?? null;
-    if (card) {
-      const freshDb = readDb();
-      const idx = freshDb.cards.findIndex((c) => c.id === card.id);
-      if (idx !== -1) {
-        freshDb.cards[idx] = {
-          ...freshDb.cards[idx],
-          footagePath: inputPath,
-          renderedVideoPath: result.renderedVideoPath,
-          srtPath: result.srtPath,
-          premiereXmlPath: result.premiereXmlPath,
-          transcript: result.transcript || freshDb.cards[idx].transcript,
-          videoMeta: result.videoMeta,
-          lastRenderStats: result.stats,
-          stage: "ready",
-          updatedAt: new Date().toISOString(),
-        };
-        writeDb(freshDb);
-        updatedCard = freshDb.cards[idx];
-      }
+    const updatedCard = card ? updateDb((current) => {
+      const nextCard = current.cards.find((candidate) => candidate.id === card.id);
+      if (!nextCard || nextCard.footagePath !== card.footagePath ||
+          nextCard.renderedVideoPath !== card.renderedVideoPath) return;
+      nextCard.footagePath = inputPath;
+      nextCard.renderedVideoPath = result.renderedVideoPath;
+      nextCard.srtPath = result.srtPath;
+      nextCard.premiereXmlPath = result.premiereXmlPath;
+      nextCard.transcript = result.transcript || nextCard.transcript;
+      nextCard.videoMeta = result.videoMeta;
+      nextCard.lastRenderStats = result.stats;
+      nextCard.stage = "ready";
+      nextCard.updatedAt = new Date().toISOString();
+      return nextCard;
+    }) : null;
+    if (card && !updatedCard) {
+      return NextResponse.json({ error: "The project or its media changed during rendering. Reopen the project to render its latest footage." }, { status: 409 });
     }
 
     return NextResponse.json({
@@ -84,6 +85,6 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "Render failed";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return NextResponse.json({ error: scrubCurrentSecrets(message) }, { status: 500 });
   }
 }

@@ -3,6 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentRole, ProviderId, SettingsConfig } from "./types";
+import { createSecretScrubber } from "./redact";
+import { signalProcessGroup, stopProcessGroup } from "./cli-process-group";
 import { getTodaySpendUsd, makeId, readDb, writeDb } from "./store";
 
 const EXTENDED_PATH = [
@@ -10,74 +12,79 @@ const EXTENDED_PATH = [
   process.env.HOME ? `${process.env.HOME}/.npm-global/bin` : "",
   "/opt/homebrew/bin",
   "/usr/local/bin",
-  process.env.PATH || "",
+  ...(process.env.PATH || "").split(path.delimiter),
 ]
-  .filter(Boolean)
-  .join(":");
+  .filter((location) => path.isAbsolute(location))
+  .join(path.delimiter);
 
-function runCliProcess(
+async function runCliProcess(
   bin: string,
-  args: string[],
-  timeoutMs = 120_000
-): Promise<{ stdout: string; stderr: string }> {
+  args: string[] | ((workDir: string) => string[]),
+  timeoutMs: number,
+  resultFile?: string,
+): Promise<{ stdout: string }> {
+  const workDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nextdraft-agent-")));
+  const cleanup = () => fs.rmSync(workDir, { force: true, recursive: true });
+  let cliArgs: string[];
+  try {
+    cliArgs = typeof args === "function" ? args(workDir) : args;
+  } catch (err) {
+    cleanup();
+    throw err;
+  }
+
   return new Promise((resolve, reject) => {
-    // Run outside the repo with a minimal environment so CLI agents never see
-    // data/db.json, .env files or server secrets by default.
-    const agentCwd = path.join(os.tmpdir(), "nextdraft-agent");
-    fs.mkdirSync(agentCwd, { recursive: true, mode: 0o700 });
-    const child = spawn(bin, args, {
-      cwd: agentCwd,
-      stdio: ["ignore", "pipe", "pipe"],
+    const child = spawn(bin, cliArgs, {
+      cwd: workDir,
+      // CLI diagnostics can contain opaque subscription credentials.
+      stdio: ["ignore", "pipe", "ignore"],
+      detached: process.platform !== "win32",
       env: {
         PATH: EXTENDED_PATH,
         HOME: process.env.HOME ?? "",
         USER: process.env.USER ?? "",
         LANG: process.env.LANG ?? "en_US.UTF-8",
-        TMPDIR: process.env.TMPDIR ?? os.tmpdir(),
+        TMPDIR: workDir,
         NODE_ENV: "production",
-      } as NodeJS.ProcessEnv,
+      },
     });
 
     let stdout = "";
-    let stderr = "";
-    let settled = false;
-
     const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        child.kill("SIGTERM");
-        reject(new Error(`${bin} timed out after ${Math.round(timeoutMs / 1000)}s`));
-      }
+      stopProcessGroup(child);
+      reject(new Error(`${bin} timed out after ${Math.round(timeoutMs / 1000)}s`));
     }, timeoutMs);
+    timer.unref();
 
     child.stdout.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf-8");
-    });
-    child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf-8");
-    });
-
-    child.on("error", (err: NodeJS.ErrnoException) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
+      if (stdout.length > 2 * 1024 * 1024) {
+        stopProcessGroup(child);
+        reject(new Error(`${bin} returned an oversized response`));
       }
     });
 
-    child.on("close", (code) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        if (code === 0) {
-          resolve({ stdout, stderr });
-        } else {
-          const e = new Error(
-            stderr.trim() || stdout.trim() || `${bin} exited with code ${code}`
-          ) as Error & { stderr?: string };
-          e.stderr = stderr;
-          reject(e);
+    child.once("error", reject);
+    child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      try {
+        signalProcessGroup(child, "SIGKILL");
+        if (code !== 0) {
+          reject(new Error(signal ? `${bin} stopped (${signal})` : `${bin} exited with code ${code}`));
+          return;
         }
+        if (resultFile) {
+          const file = path.join(workDir, resultFile);
+          const stat = fs.lstatSync(file, { throwIfNoEntry: false });
+          if (stat?.isFile() && stat.nlink === 1 && stat.size <= 2 * 1024 * 1024) {
+            stdout = fs.readFileSync(file, "utf-8") || stdout;
+          }
+        }
+        resolve({ stdout });
+      } catch (err) {
+        reject(err);
+      } finally {
+        cleanup();
       }
     });
   });
@@ -192,82 +199,19 @@ export async function callLlm(opts: LlmCallOptions): Promise<LlmCallResult> {
     }
   }
 
+  const scrub = createSecretScrubber(settings);
   let result: LlmCallResult;
-
-  if (provider === "demo") {
-    result = runDemoFallback(opts.agent, opts.userPrompt);
-  } else if (provider === "claude-cli") {
-    result = await callClaudeCli(
-      model,
-      opts.systemPrompt,
-      opts.userPrompt,
-      opts.imagePaths
-    );
-  } else if (provider === "codex-cli") {
-    result = await callCodexCli(
-      model,
-      opts.systemPrompt,
-      opts.userPrompt,
-      opts.imagePaths
-    );
-  } else if (provider === "antigravity-cli") {
-    result = await callAntigravityCli(
-      model,
-      opts.systemPrompt,
-      opts.userPrompt,
-      opts.imagePaths
-    );
-  } else if (provider === "ollama") {
-    result = await callOllama(
-      settings.ollamaBaseUrl || "http://localhost:11434",
-      model,
-      opts.systemPrompt,
-      opts.userPrompt
-    );
-  } else {
-    const apiKey = resolveApiKey(provider, settings);
-    if (!apiKey) {
-      result = {
-        ...runDemoFallback(opts.agent, opts.userPrompt),
-        text:
-          `*(No ${provider.toUpperCase()} API key found yet - showing Demo Mode preview. Add your key in **Settings** to go live.)*\n\n` +
-          runDemoFallback(opts.agent, opts.userPrompt).text,
-      };
-    } else if (provider === "anthropic") {
-      result = await callAnthropic(
-        apiKey,
-        model,
-        opts.systemPrompt,
-        opts.userPrompt,
-        maxTokens,
-        settings.promptCachingEnabled
-      );
-    } else if (provider === "gemini") {
-      result = await callGemini(
-        apiKey,
-        model,
-        opts.systemPrompt,
-        opts.userPrompt,
-        maxTokens
-      );
-    } else {
-      const baseUrl =
-        provider === "openrouter"
-          ? "https://openrouter.ai/api/v1/chat/completions"
-          : provider === "grok"
-          ? "https://api.x.ai/v1/chat/completions"
-          : "https://api.openai.com/v1/chat/completions";
-      result = await callOpenAiCompatible(
-        provider,
-        baseUrl,
-        apiKey,
-        model,
-        opts.systemPrompt,
-        opts.userPrompt,
-        maxTokens
-      );
-    }
+  try {
+    result = await callProvider(opts, settings, provider, model, maxTokens);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Provider request failed";
+    throw new Error(scrub(message));
   }
+  result = {
+    ...result,
+    text: scrub(result.text),
+    model: scrub(result.model),
+  };
 
   // Log cost to local store
   const freshDb = readDb();
@@ -285,6 +229,95 @@ export async function callLlm(opts: LlmCallOptions): Promise<LlmCallResult> {
   writeDb(freshDb);
 
   return result;
+}
+
+async function callProvider(
+  opts: LlmCallOptions,
+  settings: SettingsConfig,
+  provider: ProviderId,
+  model: string,
+  maxTokens: number
+): Promise<LlmCallResult> {
+  if (provider === "demo") {
+    return runDemoFallback(opts.agent, opts.userPrompt);
+  }
+  if (provider === "claude-cli") {
+    return callClaudeCli(
+      model,
+      opts.systemPrompt,
+      opts.userPrompt,
+      opts.imagePaths
+    );
+  }
+  if (provider === "codex-cli") {
+    return callCodexCli(
+      model,
+      opts.systemPrompt,
+      opts.userPrompt,
+      opts.imagePaths
+    );
+  }
+  if (provider === "antigravity-cli") {
+    return callAntigravityCli(
+      model,
+      opts.systemPrompt,
+      opts.userPrompt,
+      opts.imagePaths
+    );
+  }
+  if (provider === "ollama") {
+    return callOllama(
+      settings.ollamaBaseUrl || "http://localhost:11434",
+      model,
+      opts.systemPrompt,
+      opts.userPrompt
+    );
+  }
+
+  const apiKey = resolveApiKey(provider, settings);
+  if (!apiKey) {
+    const preview = runDemoFallback(opts.agent, opts.userPrompt);
+    return {
+      ...preview,
+      text:
+        `*(No ${provider.toUpperCase()} API key found yet - showing Demo Mode preview. Add your key in **Settings** to go live.)*\n\n` +
+        preview.text,
+    };
+  }
+  if (provider === "anthropic") {
+    return callAnthropic(
+      apiKey,
+      model,
+      opts.systemPrompt,
+      opts.userPrompt,
+      maxTokens,
+      settings.promptCachingEnabled
+    );
+  }
+  if (provider === "gemini") {
+    return callGemini(
+      apiKey,
+      model,
+      opts.systemPrompt,
+      opts.userPrompt,
+      maxTokens
+    );
+  }
+  const baseUrl =
+    provider === "openrouter"
+      ? "https://openrouter.ai/api/v1/chat/completions"
+      : provider === "grok"
+      ? "https://api.x.ai/v1/chat/completions"
+      : "https://api.openai.com/v1/chat/completions";
+  return callOpenAiCompatible(
+    provider,
+    baseUrl,
+    apiKey,
+    model,
+    opts.systemPrompt,
+    opts.userPrompt,
+    maxTokens
+  );
 }
 
 async function callAnthropic(
@@ -404,11 +437,11 @@ async function callGemini(
 ): Promise<LlmCallResult> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
     model
-  )}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  )}:generateContent`;
 
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       system_instruction: { parts: [{ text: systemPrompt }] },
       contents: [{ role: "user", parts: [{ text: userPrompt }] }],
@@ -475,52 +508,48 @@ async function callOllama(
   };
 }
 
+function copyStoryboards(workDir: string, imagePaths: string[] = []): string[] {
+  return imagePaths.filter((image) => fs.existsSync(image)).map((image, index) => {
+    const destination = path.join(workDir, `storyboard-${index}.jpg`);
+    fs.copyFileSync(image, destination, fs.constants.COPYFILE_EXCL);
+    return destination;
+  });
+}
+
 async function callClaudeCli(
   model: string,
   systemPrompt: string,
   userPrompt: string,
   imagePaths?: string[]
 ): Promise<LlmCallResult> {
-  const validImages = (imagePaths || []).filter((p) => fs.existsSync(p));
-  const augmentedPrompt =
-    validImages.length > 0
-      ? `${userPrompt}\n\n[Visual Storyboards ready on disk - use your Read tool to inspect these images before answering:\n${validImages
-          .map((p) => `- ${p}`)
-          .join("\n")}]`
+  const args = (workDir: string) => {
+    const localImages = copyStoryboards(workDir, imagePaths);
+    const augmented = localImages.length
+      ? `${userPrompt}\n\nRead these prepared storyboards before answering:\n${localImages.join("\n")}`
       : userPrompt;
-
-  const args = [
-    "-p",
-    augmentedPrompt,
-    "--append-system-prompt",
-    `${systemPrompt}\n\n[SPEED & TOOL BUDGET]: Be decisive and fast. Use at most 2 tool calls total (e.g. 1 WebSearch or 1 inspect_video.py + Read), then immediately write your complete response. Never loop through many searches or pages.`,
-    "--output-format",
-    "text",
-    "--allowedTools",
-    // Read is limited to Brand Brain, personas, skills, media and temp
-    // storyboards: never data/db.json (credentials) or the rest of the disk.
-    [
-      "WebSearch",
-      "WebFetch",
-      "Bash(yt-dlp:*)",
-      "Bash(python3 *inspect_video.py*)",
-      `Read(/${path.join(process.cwd(), "data", "brain")}/**)`,
-      `Read(/${path.join(process.cwd(), "data", "personas")}/**)`,
-      `Read(/${path.join(process.cwd(), "data", "skills")}/**)`,
-      `Read(/${path.join(process.cwd(), "data", "media")}/**)`,
-      `Read(/${os.tmpdir()}/**)`,
-      `Read(/${fs.realpathSync(os.tmpdir())}/**)`,
-    ].join(","),
-  ];
+    const flags = [
+      "-p", augmented, "--append-system-prompt",
+      `${systemPrompt}\n\n[SPEED & TOOL BUDGET]: Use at most two tool calls, then write your response.`,
+      "--output-format", "text",
+      "--safe-mode", "--setting-sources", "", "--no-session-persistence",
+      "--permission-mode", "dontAsk",
+      "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
+      "--tools", "Read,WebSearch,WebFetch",
+      "--disallowedTools", "mcp__*",
+      "--allowedTools", "WebSearch,WebFetch",
+      "--settings", JSON.stringify({
+        disableAllHooks: true,
+        permissions: { blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true },
+      }),
+    ];
+    if (validClaudeModel) flags.push("--model", model);
+    return flags;
+  };
   const validClaudeModel =
     model === "sonnet" ||
     model === "opus" ||
     model === "haiku" ||
     model.startsWith("claude-");
-  if (validClaudeModel) {
-    args.push("--model", model);
-  }
-
   try {
     const { stdout } = await runCliProcess("claude", args, 240_000);
     return {
@@ -533,14 +562,14 @@ async function callClaudeCli(
       costUsd: 0,
     };
   } catch (err) {
-    const e = err as { code?: string; stderr?: string; message?: string };
+    const e = err as { code?: string; message?: string };
     if (e.code === "ENOENT") {
       throw new Error(
         "Claude Code CLI ('claude') is not installed yet. Run: curl -fsSL https://claude.ai/install.sh | bash && claude"
       );
     }
     throw new Error(
-      `Claude CLI error: ${e.stderr?.trim() || e.message || "Make sure you ran 'claude' in Terminal to log in with Claude Pro."}`
+      `Claude CLI error: ${e.message || "Make sure you ran 'claude' in Terminal to log in with Claude Pro."}`
     );
   }
 }
@@ -552,44 +581,35 @@ async function callCodexCli(
   imagePaths?: string[]
 ): Promise<LlmCallResult> {
   const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}`;
-  const outFile = path.join(os.tmpdir(), `creator-hq-codex-${Date.now()}.txt`);
-  const args = [
-    "exec",
-    "--skip-git-repo-check",
-    "-c",
-    'model_reasoning_effort="low"',
-    "-c",
-    'web_search="live"',
-    "-o",
-    outFile,
-  ];
-  for (const img of (imagePaths || []).filter((p) => fs.existsSync(p))) {
-    args.push("-i", img);
-  }
-
+  const resultFile = "reply.txt";
   const validCodexModel =
     Boolean(model) &&
     model !== "default" &&
     !model.includes("demo") &&
     !model.includes("gemini") &&
     !model.includes("claude");
-  if (validCodexModel) {
-    args.push("-m", model);
-  }
-  args.push(combined);
+  const args = (workDir: string) => {
+    const readPaths = new Set([workDir, ...EXTENDED_PATH.split(path.delimiter).filter(Boolean)]);
+    const readRules = Array.from(readPaths, (file) => `${JSON.stringify(file)}="read"`).join(",");
+    const flags = [
+      "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--strict-config",
+      "-c", 'default_permissions="chat"',
+      "-c", `permissions.chat.filesystem={":minimal"="read",${readRules}}`,
+      "-c", "permissions.chat.network.enabled=false",
+      "-c", 'approval_policy="never"',
+      "-c", 'model_reasoning_effort="low"',
+      "-c", 'web_search="live"',
+      "-o", path.join(workDir, resultFile),
+    ];
+    for (const img of (imagePaths || []).filter((p) => fs.existsSync(p))) flags.push("-i", img);
+    if (validCodexModel) flags.push("--model", model);
+    return [...flags, combined];
+  };
 
   try {
-    const { stdout } = await runCliProcess("codex", args, 120_000);
-    let text = "";
-    if (fs.existsSync(outFile)) {
-      text = fs.readFileSync(outFile, "utf-8").trim();
-      try {
-        fs.unlinkSync(outFile);
-      } catch {}
-    }
-    if (!text) text = stdout.trim();
+    const { stdout } = await runCliProcess("codex", args, 120_000, resultFile);
     return {
-      text,
+      text: stdout.trim(),
       provider: "codex-cli",
       model: validCodexModel ? model : "chatgpt-plus",
       tokensIn: 0,
@@ -598,19 +618,14 @@ async function callCodexCli(
       costUsd: 0,
     };
   } catch (err) {
-    if (fs.existsSync(outFile)) {
-      try {
-        fs.unlinkSync(outFile);
-      } catch {}
-    }
-    const e = err as { code?: string; stderr?: string; message?: string };
+    const e = err as { code?: string; message?: string };
     if (e.code === "ENOENT") {
       throw new Error(
         "OpenAI Codex CLI ('codex') is not installed yet. Run: sudo npm install -g @openai/codex && codex"
       );
     }
     throw new Error(
-      `Codex CLI error: ${e.stderr?.trim() || e.message || "Make sure you ran 'codex' in Terminal to log in with ChatGPT Plus."}`
+      `Codex CLI error: ${e.message || "Make sure you ran 'codex' in Terminal to log in with ChatGPT Plus."}`
     );
   }
 }
@@ -621,21 +636,17 @@ async function callAntigravityCli(
   userPrompt: string,
   imagePaths?: string[]
 ): Promise<LlmCallResult> {
-  const validImages = (imagePaths || []).filter((p) => fs.existsSync(p));
-  const imageNote =
-    validImages.length > 0
-      ? `\n\n[Visual Storyboards ready on disk - inspect these images before answering:\n${validImages
-          .map((p) => `- ${p}`)
-          .join("\n")}]`
+  const validModel = Boolean(model) && model !== "default" && !model.includes("demo");
+  const args = (workDir: string) => {
+    const localImages = copyStoryboards(workDir, imagePaths);
+    const imageNote = localImages.length
+      ? `\n\nRead these prepared storyboards before answering:\n${localImages.join("\n")}`
       : "";
-  const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}${imageNote}`;
-  const args = ["-p", combined];
-
-  const validModel =
-    Boolean(model) && model !== "default" && !model.includes("demo");
-  if (validModel) {
-    args.push("--model", model);
-  }
+    const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}${imageNote}`;
+    const flags = ["--mode", "default", "--sandbox", "-p", combined];
+    if (validModel) flags.push("--model", model);
+    return flags;
+  };
 
   try {
     const { stdout } = await runCliProcess("agy", args, 240_000);
@@ -649,14 +660,14 @@ async function callAntigravityCli(
       costUsd: 0,
     };
   } catch (err) {
-    const e = err as { code?: string; stderr?: string; message?: string };
+    const e = err as { code?: string; message?: string };
     if (e.code === "ENOENT") {
       throw new Error(
         "Google Antigravity CLI ('agy') is not installed yet. Run: curl -fsSL https://antigravity.google/cli/install.sh | bash && agy"
       );
     }
     throw new Error(
-      `Antigravity CLI error: ${e.stderr?.trim() || e.message || "Make sure you ran 'agy' in Terminal to sign in."}`
+      `Antigravity CLI error: ${e.message || "Make sure you ran 'agy' in Terminal to sign in."}`
     );
   }
 }
