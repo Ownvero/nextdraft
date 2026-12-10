@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { readDb, writeDb } from "@/lib/store";
 import {
   cancelAutonomousVideoJob,
+  recoverInterruptedVideoJobs,
+  retryAutonomousVideoJob,
   reviseAutonomousVideoJob,
   startAutonomousVideoJob,
 } from "@/lib/video-jobs";
@@ -10,14 +12,14 @@ import { UnsafePathError, resolveSafeFile, resolveSafeFootage } from "@/lib/safe
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const db = readDb();
+  const db = recoverInterruptedVideoJobs();
   return NextResponse.json({ videoJobs: db.videoJobs });
 }
 
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
-      action?: "create" | "revise" | "cancel";
+      action?: "create" | "revise" | "cancel" | "retry";
       jobId?: string;
       prompt?: string;
       footagePaths?: string[];
@@ -28,6 +30,13 @@ export async function POST(req: NextRequest) {
     };
 
     const action = body.action || "create";
+
+    if (action === "retry") {
+      if (!body.jobId) {
+        return NextResponse.json({ error: "jobId required" }, { status: 400 });
+      }
+      return NextResponse.json(await retryAutonomousVideoJob(body.jobId));
+    }
 
     if (action === "cancel") {
       if (!body.jobId) {

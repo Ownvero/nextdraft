@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { runAgentTurn } from "@/lib/agents";
 import { readDb, writeDb } from "@/lib/store";
 import {
+  retryAutonomousVideoJob,
   reviseAutonomousVideoJob,
   startAutonomousVideoJob,
 } from "@/lib/video-jobs";
@@ -45,6 +46,13 @@ export async function POST(req: NextRequest) {
     const projectJob = body.cardId
       ? db.videoJobs.find((j) => j.cardId === body.cardId)
       : db.videoJobs[0];
+
+    const wantsVideoRetry =
+      /^(?:can you\s+)?(?:please\s+)?(?:retry|restart)\s+(?:it|(?:the|this)\s+(?:edit|video|render))\b/i.test(prompt);
+    if (body.cardId && projectJob && wantsVideoRetry && !hasExplicitVideoAttachments) {
+      const result = await retryAutonomousVideoJob(projectJob.id);
+      return NextResponse.json({ routedTo: "editor", videoJob: result.job });
+    }
 
     const looksLikeQuestionOnly =
       /^(wait|why|what|how|do you|did you|can you explain|is the|are we)\b/i.test(

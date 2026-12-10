@@ -3,19 +3,19 @@ import {
   getMonthSpendUsd,
   getTodaySpendUsd,
   readBrainFiles,
-  readDb,
   readPersonaFiles,
   readSkillFiles,
 } from "@/lib/store";
 import { ensureProactiveWatcherStarted } from "@/lib/proactive-watcher";
 import { getActiveChats } from "@/lib/agents";
 import { redactSettings } from "@/lib/redact";
+import { recoverInterruptedVideoJobs } from "@/lib/video-jobs";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
   ensureProactiveWatcherStarted();
-  const db = readDb();
+  const db = recoverInterruptedVideoJobs();
   const brainFiles = readBrainFiles();
   const skillFiles = readSkillFiles();
   const personaFiles = readPersonaFiles();

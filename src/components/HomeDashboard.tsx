@@ -481,7 +481,7 @@ export default function HomeDashboard({
       id: "cutter",
       name: agentNames?.editor?.trim() || "Cutter",
       role: "Autonomous Editor",
-      modelLabel: "Claude Opus · HyperFrames",
+      modelLabel: "HyperFrames · FFmpeg",
       statusText:
         runningJobs.length > 0
           ? `Rendering v${runningJobs[0].version || 1}...`

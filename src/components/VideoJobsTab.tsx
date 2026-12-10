@@ -121,7 +121,7 @@ export default function VideoJobsTab({
         <div>
           <h2 className="flex items-center gap-2 text-sm font-semibold text-primary">
             <Wand2 className="h-4 w-4 text-primary" /> Hand Off a Video to
-            Cutter (Claude Opus + HyperFrames)
+            Cutter
           </h2>
           <p className="mt-1 text-xs text-secondary">
             No sliders or timeline clicking. Link your footage or Mac folder, add

@@ -124,6 +124,7 @@ export interface VideoJob {
   id: string;
   title: string;
   prompt: string;
+  revisionBrief?: string;
   footagePaths: string[];
   referencePath?: string;
   referenceUrl?: string;

@@ -82,7 +82,7 @@ export default function VideoJobCard({
       if (res.ok) {
         setRevisionText("");
         await onRefresh();
-        onToast(`Started revision v${(job.version || 1) + 1} with Claude Opus`);
+        onToast(`Started revision v${(job.version || 1) + 1}`);
       } else {
         const j = await res.json();
         onToast(j.error || "Could not start revision");

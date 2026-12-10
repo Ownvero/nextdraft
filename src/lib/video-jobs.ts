@@ -4,7 +4,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { addCard, makeId, readBrainFiles, readDb, writeDb } from "./store";
 import { MEDIA_ROOT, probeVideo } from "./video-engine";
-import type { ChatMessage, VideoJob } from "./types";
+import type { ChatMessage, RoleModelConfig, VideoJob } from "./types";
 
 const execFileAsync = promisify(execFile);
 
@@ -71,6 +71,7 @@ export const JOBS_DIR = path.join(MEDIA_ROOT, "jobs");
 
 const globalForJobs = globalThis as unknown as {
   __creatorHqVideoProcs?: Map<string, ChildProcess>;
+  __creatorHqPreparingVideoJobs?: Set<string>;
 };
 
 function getProcMap(): Map<string, ChildProcess> {
@@ -78,6 +79,69 @@ function getProcMap(): Map<string, ChildProcess> {
     globalForJobs.__creatorHqVideoProcs = new Map();
   }
   return globalForJobs.__creatorHqVideoProcs;
+}
+
+function stopWorker(child: ChildProcess) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  child.kill("SIGTERM");
+  const forceStop = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  }, 5000);
+  forceStop.unref();
+  child.once("exit", () => clearTimeout(forceStop));
+}
+
+const preparingJobs = (globalForJobs.__creatorHqPreparingVideoJobs ??= new Set());
+
+function failJob(jobId: string, error: string) {
+  updateJob(jobId, (job) =>
+    job.status === "running"
+      ? { ...job, status: "failed", error, finishedAt: new Date().toISOString() }
+      : job
+  );
+}
+
+export function recoverInterruptedVideoJobs() {
+  const db = readDb();
+  const interrupted = db.videoJobs.filter(
+    (job) =>
+      job.status === "running" &&
+      !preparingJobs.has(job.id) &&
+      !getProcMap().has(job.id)
+  );
+  if (!interrupted.length) return db;
+
+  const now = new Date().toISOString();
+  for (const job of interrupted) {
+    const lastMessage = job.logs.at(-1)?.message;
+    job.status = "failed";
+    job.error = lastMessage && /weekly limit|out of usage credits/i.test(lastMessage)
+      ? lastMessage
+      : "The edit was interrupted. Retry it to reuse your original footage and brief.";
+    job.finishedAt = now;
+    job.updatedAt = now;
+  }
+  writeDb(db);
+  return db;
+}
+
+function prepareVideoJob(jobId: string, prepare: () => Promise<void>) {
+  preparingJobs.add(jobId);
+  void prepare()
+    .catch((err: unknown) => {
+      failJob(jobId, err instanceof Error ? err.message : "Could not start Cutter.");
+    })
+    .finally(() => preparingJobs.delete(jobId));
+}
+
+function videoWorkerSelection(config: RoleModelConfig) {
+  if (config.provider === "codex-cli") {
+    return { provider: "codex-cli", model: config.model || "default", label: "ChatGPT" } as const;
+  }
+  const model = /^(opus|sonnet|haiku|claude-[\w.-]+)$/.test(config.model)
+    ? config.model
+    : "default";
+  return { provider: "claude-cli", model, label: "Claude" } as const;
 }
 
 function ensureJobsDir() {
@@ -144,7 +208,7 @@ function listMediaInsideFolder(folderPath: string): string[] {
   return results.slice(0, 40);
 }
 
-function findRenderedVideo(workDir: string, expectedFile: string): string | null {
+function findRenderedVideo(workDir: string, expectedFile: string, startedAt: number): string | null {
   if (fs.existsSync(expectedFile) && fs.statSync(expectedFile).size > 10_000) {
     return expectedFile;
   }
@@ -168,11 +232,11 @@ function findRenderedVideo(workDir: string, expectedFile: string): string | null
         const lower = e.name.toLowerCase();
         if (
           (lower.endsWith(".mp4") || lower.endsWith(".mov")) &&
-          lower !== "reference.mp4" &&
+          !/^reference(?:_v\d+)?\.mp4$/.test(lower) &&
           !lower.startsWith("tmp")
         ) {
           const stat = fs.statSync(full);
-          if (stat.size > 10_000) {
+          if (stat.size > 10_000 && stat.mtimeMs >= startedAt) {
             candidates.push({ file: full, mtime: stat.mtimeMs });
           }
         }
@@ -268,16 +332,25 @@ function collectAddDirs(
   return Array.from(dirs).filter(Boolean);
 }
 
-function spawnClaudeVideoWorker(params: {
+function spawnVideoWorker(params: {
   jobId: string;
   workDir: string;
   promptText: string;
   outputFilePath: string;
   addDirs: string[];
   resumeSessionId?: string;
-  model?: string;
+  worker: ReturnType<typeof videoWorkerSelection>;
 }) {
-  const args = [
+  if (!readDb().videoJobs.some((job) => job.id === params.jobId && job.status === "running")) return;
+  const codex = params.worker.provider === "codex-cli";
+  const args = codex ? [
+    "exec", "--json", "--ephemeral", "--skip-git-repo-check",
+    "--sandbox", "workspace-write",
+    "-c", 'approval_policy="never"',
+    "-c", "sandbox_workspace_write.writable_roots=[]",
+    "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+    "-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+  ] : [
     "-p",
     params.promptText,
     "--output-format",
@@ -293,30 +366,27 @@ function spawnClaudeVideoWorker(params: {
     ...AGENT_DISALLOWED_TOOLS,
   ];
 
-  if (params.resumeSessionId) {
+  if (!codex && params.resumeSessionId) {
     args.push("--resume", params.resumeSessionId);
   }
 
-  const validModel =
-    params.model === "opus" ||
-    params.model === "sonnet" ||
-    params.model === "haiku" ||
-    (params.model && params.model.startsWith("claude-"));
-  if (validModel && params.model) {
-    args.push("--model", params.model);
+  if (params.worker.model !== "default") {
+    args.push("--model", params.worker.model);
   }
+  if (codex) args.push(params.promptText);
 
   // Footage folders are NOT added with --add-dir: that would also allow edits
   // there. Read access is granted through the Read(...) rules above.
 
   appendJobLog(
     params.jobId,
-    params.resumeSessionId
-      ? "Resuming Claude Opus on your HyperFrames project for revisions..."
-      : "Launched autonomous Video Editor Agent (Claude Opus + HyperFrames/FFmpeg)..."
+    !codex && params.resumeSessionId
+      ? `Resuming Claude (${params.worker.model}) for revisions...`
+      : `Cutter started with ${params.worker.label} (${params.worker.model}).`
   );
 
-  const child = spawn("claude", args, {
+  const startedAt = Date.now();
+  const child = spawn(codex ? "codex" : "claude", args, {
     cwd: params.workDir,
     stdio: ["ignore", "pipe", "pipe"],
     env: AGENT_ENV,
@@ -324,17 +394,8 @@ function spawnClaudeVideoWorker(params: {
 
   getProcMap().set(params.jobId, child);
   const killTimer = setTimeout(() => {
-    appendJobLog(params.jobId, `Stopped: the edit exceeded ${AGENT_TIMEOUT_MS / 60_000} minutes.`);
-    try {
-      child.kill("SIGTERM");
-    } catch {}
-    setTimeout(() => {
-      if (child.exitCode === null) {
-        try {
-          child.kill("SIGKILL");
-        } catch {}
-      }
-    }, 5000).unref();
+    failJob(params.jobId, `Cutter exceeded ${AGENT_TIMEOUT_MS / 60_000} minutes.`);
+    stopWorker(child);
   }, AGENT_TIMEOUT_MS);
   killTimer.unref();
   child.once("exit", () => clearTimeout(killTimer));
@@ -342,6 +403,12 @@ function spawnClaudeVideoWorker(params: {
   let buffer = "";
   let finalResultText = "";
   let stderrText = "";
+  let workerError = "";
+  const reportWorkerFailure = (message: string) => {
+    workerError = message;
+    failJob(params.jobId, message);
+    stopWorker(child);
+  };
 
   const handleEventLine = (line: string) => {
     if (!line.trim()) return;
@@ -352,7 +419,10 @@ function spawnClaudeVideoWorker(params: {
         session_id?: string;
         result?: string;
         is_error?: boolean;
-        message?: {
+        errors?: string[];
+        error?: { message?: string };
+        item?: { type?: string; text?: string; command?: string };
+        message?: string | {
           content?: {
             type?: string;
             text?: string;
@@ -362,13 +432,30 @@ function spawnClaudeVideoWorker(params: {
         };
       };
 
+      if (codex) {
+        if (ev.type === "turn.failed") {
+          reportWorkerFailure(ev.error?.message || "ChatGPT could not finish the edit.");
+        }
+        if (ev.type === "error" && typeof ev.message === "string") {
+          appendJobLog(params.jobId, ev.message);
+        }
+        if (ev.type === "item.started" && ev.item?.type === "command_execution" && ev.item.command) {
+          appendJobLog(params.jobId, `Running: ${ev.item.command}`);
+        }
+        if (ev.type === "item.completed" && ev.item?.type === "agent_message" && ev.item.text) {
+          finalResultText = ev.item.text.trim();
+          appendJobLog(params.jobId, finalResultText);
+        }
+        return;
+      }
+
       if (ev.session_id) {
         updateJob(params.jobId, (j) =>
           j.claudeSessionId ? j : { ...j, claudeSessionId: ev.session_id }
         );
       }
 
-      if (ev.type === "assistant" && Array.isArray(ev.message?.content)) {
+      if (ev.type === "assistant" && typeof ev.message === "object" && Array.isArray(ev.message?.content)) {
         for (const block of ev.message.content) {
           if (block.type === "tool_use" && block.name) {
             if (block.name === "Skill") {
@@ -394,12 +481,18 @@ function spawnClaudeVideoWorker(params: {
             if (firstLine.length > 4) {
               appendJobLog(params.jobId, firstLine.slice(0, 140));
             }
+            if (/^(?:you've hit your weekly limit|out of usage credits)\b/i.test(firstLine)) {
+              reportWorkerFailure(firstLine);
+            }
           }
         }
       }
 
       if (ev.type === "result" && typeof ev.result === "string") {
         finalResultText = ev.result.trim();
+      }
+      if (ev.type === "result" && ev.is_error) {
+        reportWorkerFailure(ev.errors?.join(" ") || finalResultText || "Claude could not finish the edit.");
       }
     } catch {
       // Ignore non-JSON lines
@@ -418,81 +511,67 @@ function spawnClaudeVideoWorker(params: {
   });
 
   child.on("error", (err) => {
-    getProcMap().delete(params.jobId);
-    updateJob(params.jobId, (j) => ({
-      ...j,
-      status: "failed",
-      error: err.message,
-      finishedAt: new Date().toISOString(),
-    }));
+    clearTimeout(killTimer);
+    workerError = err.message;
+    failJob(params.jobId, workerError);
   });
 
   child.on("close", async (code) => {
-    getProcMap().delete(params.jobId);
-    if (buffer.trim()) handleEventLine(buffer);
+    clearTimeout(killTimer);
+    try {
+      if (buffer.trim()) handleEventLine(buffer);
 
-    // Check if user canceled it
-    const current = readDb().videoJobs.find((j) => j.id === params.jobId);
-    if (!current || current.status === "canceled") return;
+      // Check if user canceled it
+      const current = readDb().videoJobs.find((j) => j.id === params.jobId);
+      if (current?.status !== "running") return;
 
-    const foundOutput = findRenderedVideo(params.workDir, params.outputFilePath);
+      const foundOutput = findRenderedVideo(params.workDir, params.outputFilePath, startedAt);
 
-    if (code === 0 && foundOutput) {
-      let durationSec: number | undefined;
-      try {
-        const meta = await probeVideo(foundOutput);
-        durationSec = meta.duration;
-      } catch {}
+      if (code === 0 && !workerError && foundOutput) {
+        let durationSec: number | undefined;
+        try {
+          const meta = await probeVideo(foundOutput);
+          durationSec = meta.duration;
+        } catch {}
+        if (!readDb().videoJobs.some((job) => job.id === params.jobId && job.status === "running")) return;
 
-      const summary =
-        finalResultText ||
-        `Finished editing your video and saved it to ${path.basename(foundOutput)}.`;
+        const summary =
+          finalResultText ||
+          `Finished editing your video and saved it to ${path.basename(foundOutput)}.`;
 
-      appendJobLog(params.jobId, `Finished! Ready to preview (${path.basename(foundOutput)})`);
-      const finishedJob = updateJob(params.jobId, (j) => ({
-        ...j,
-        status: "completed",
-        outputVideoPath: foundOutput,
-        outputDurationSec: durationSec,
-        summary,
-        finishedAt: new Date().toISOString(),
-      }));
+        appendJobLog(params.jobId, `Finished! Ready to preview (${path.basename(foundOutput)})`);
+        const finishedJob = updateJob(params.jobId, (j) => ({
+          ...j,
+          status: "completed",
+          outputVideoPath: foundOutput,
+          outputDurationSec: durationSec,
+          summary,
+          finishedAt: new Date().toISOString(),
+        }));
 
-      // Sync output onto linked Content Card
-      if (finishedJob?.cardId) {
-        const db = readDb();
-        const cIdx = db.cards.findIndex((c) => c.id === finishedJob.cardId);
-        if (cIdx !== -1) {
-          db.cards[cIdx] = {
-            ...db.cards[cIdx],
-            renderedVideoPath: foundOutput,
-            stage: "ready",
-            editNotes: summary,
-            updatedAt: new Date().toISOString(),
-          };
-          writeDb(db);
+        // Sync output onto linked Content Card
+        if (finishedJob?.cardId) {
+          const db = readDb();
+          const cIdx = db.cards.findIndex((c) => c.id === finishedJob.cardId);
+          if (cIdx !== -1) {
+            db.cards[cIdx] = {
+              ...db.cards[cIdx],
+              renderedVideoPath: foundOutput,
+              stage: "ready",
+              editNotes: summary,
+              updatedAt: new Date().toISOString(),
+            };
+            writeDb(db);
+          }
         }
+      } else {
+        failJob(params.jobId, workerError || finalResultText || stderrText.trim().slice(-400) ||
+          (code === 0 ? "Cutter finished without writing a video." : `Cutter exited with code ${code}.`));
       }
-    } else if (code === 0 && !foundOutput) {
-      // Agent responded cleanly (e.g., answered a question or couldn't produce MP4 yet)
-      updateJob(params.jobId, (j) => ({
-        ...j,
-        status: "completed",
-        summary:
-          finalResultText ||
-          "Agent finished running, though no final MP4 file was written yet. You can ask it for a revision to render final.mp4.",
-        finishedAt: new Date().toISOString(),
-      }));
-    } else {
-      updateJob(params.jobId, (j) => ({
-        ...j,
-        status: "failed",
-        error:
-          stderrText.trim().slice(-400) ||
-          finalResultText ||
-          `Video Editor Agent exited with code ${code}`,
-        finishedAt: new Date().toISOString(),
-      }));
+    } catch (err) {
+      failJob(params.jobId, err instanceof Error ? err.message : "Could not finish the edit.");
+    } finally {
+      getProcMap().delete(params.jobId);
     }
   });
 }
@@ -507,6 +586,7 @@ export async function startAutonomousVideoJob(params: {
 }): Promise<{ job: VideoJob; userMessage?: ChatMessage; replyMessage?: ChatMessage }> {
   ensureJobsDir();
   const db = readDb();
+  const worker = videoWorkerSelection(db.settings.roleModels.editor);
   const jobId = makeId("job");
   const workDir = path.join(JOBS_DIR, jobId);
   fs.mkdirSync(workDir, { recursive: true });
@@ -579,8 +659,8 @@ export async function startAutonomousVideoJob(params: {
       cardId,
       sender: "editor",
       content:
-        "Got it - I've handed your footage & brief to **Cutter (Claude Opus + HyperFrames)**. Watch live progress below; your finished video will appear right here as soon as it renders.",
-      model: `claude-cli/${freshDb.settings.roleModels.editor?.model || "opus"}`,
+        `Cutter is starting your edit with **${worker.label}**. Follow progress here while it renders your video.`,
+      model: `${worker.provider}/${worker.model}`,
       costUsd: 0,
       videoJobId: jobId,
       createdAt: new Date(Date.now() + 10).toISOString(),
@@ -590,11 +670,9 @@ export async function startAutonomousVideoJob(params: {
 
   writeDb(freshDb);
 
-  const editorModel = db.settings.roleModels.editor?.model || "opus";
   const outputFilePath = path.join(workDir, "final.mp4");
 
-  // Run reference download (if URL provided) + Claude worker asynchronously in background
-  (async () => {
+  prepareVideoJob(jobId, async () => {
     let resolvedRefPath = referencePath;
     if (referenceUrl && !resolvedRefPath) {
       try {
@@ -617,6 +695,7 @@ export async function startAutonomousVideoJob(params: {
         );
         if (fs.existsSync(dlPath)) {
           resolvedRefPath = dlPath;
+          updateJob(jobId, (job) => ({ ...job, referencePath: dlPath }));
           appendJobLog(jobId, "Reference video downloaded - ready for style replication.");
         }
       } catch (err) {
@@ -637,17 +716,41 @@ export async function startAutonomousVideoJob(params: {
 
     const addDirs = collectAddDirs(footagePaths, resolvedRefPath);
 
-    spawnClaudeVideoWorker({
+    spawnVideoWorker({
       jobId,
       workDir,
       promptText,
       outputFilePath,
       addDirs,
-      model: editorModel,
+      worker,
     });
-  })();
+  });
 
   return { job, userMessage, replyMessage };
+}
+
+export async function retryAutonomousVideoJob(jobId: string) {
+  const { videoJobs } = recoverInterruptedVideoJobs();
+  const existing = videoJobs.find((job) => job.id === jobId);
+  if (!existing) throw new Error("Video job not found.");
+  if (existing.status === "running" || preparingJobs.has(jobId) || getProcMap().has(jobId)) {
+    throw new Error("Cutter is still stopping or rendering. Try again when it has stopped.");
+  }
+  if (existing.status !== "failed" && existing.status !== "canceled") {
+    throw new Error("Only stopped or failed edits can be retried.");
+  }
+  if (existing.cardId && videoJobs.find((job) => job.cardId === existing.cardId)?.id !== jobId) {
+    throw new Error("This edit already has a newer attempt. Open the latest edit to retry it.");
+  }
+  return startAutonomousVideoJob({
+    prompt: existing.revisionBrief
+      ? `${existing.prompt}\n\nLatest revision request:\n${existing.revisionBrief}`
+      : existing.prompt,
+    footagePaths: existing.footagePaths,
+    referencePath: existing.referencePath,
+    referenceUrl: existing.referenceUrl,
+    cardId: existing.cardId,
+  });
 }
 
 export function reviseAutonomousVideoJob(
@@ -658,18 +761,19 @@ export function reviseAutonomousVideoJob(
   const db = readDb();
   const existing = db.videoJobs.find((j) => j.id === jobId);
   if (!existing) throw new Error("Video job not found");
-  if (existing.status === "running") {
+  if (existing.status === "running" || preparingJobs.has(jobId) || getProcMap().has(jobId)) {
     throw new Error("Wait for the current render to finish (or cancel it) before revising.");
   }
 
   const nextVersion = (existing.version || 1) + 1;
   const outputFilePath = path.join(existing.workDir, `final_v${nextVersion}.mp4`);
-  const editorModel = db.settings.roleModels.editor?.model || "opus";
+  const worker = videoWorkerSelection(db.settings.roleModels.editor);
 
   const updated = updateJob(jobId, (j) => ({
     ...j,
     status: "running",
     version: nextVersion,
+    revisionBrief: revisionPrompt,
     referenceUrl: extra?.referenceUrl || j.referenceUrl,
     referencePath: extra?.referencePath || j.referencePath,
     error: undefined,
@@ -705,8 +809,8 @@ export function reviseAutonomousVideoJob(
         id: makeId("msg"),
         cardId: existing.cardId,
         sender: "editor",
-        content: `On it - handing your **v${nextVersion}** revision straight to **Cutter (Claude Opus + HyperFrames)**.`,
-        model: `claude-cli/${editorModel}`,
+        content: `Cutter is starting your **v${nextVersion}** revision with **${worker.label}**.`,
+        model: `${worker.provider}/${worker.model}`,
         costUsd: 0,
         videoJobId: jobId,
         createdAt: new Date(Date.now() + 10).toISOString(),
@@ -715,7 +819,7 @@ export function reviseAutonomousVideoJob(
     writeDb(freshDb);
   }
 
-  (async () => {
+  prepareVideoJob(jobId, async () => {
     let resolvedRefPath = extra?.referencePath || existing.referencePath;
     if (extra?.referenceUrl) {
       try {
@@ -749,44 +853,47 @@ export function reviseAutonomousVideoJob(
       }
     }
 
-    const promptText = [
-      `The creator reviewed the previous render and wants these revisions:`,
-      `"${revisionPrompt}"`,
-      buildBrandStyleSnippet(),
-      resolvedRefPath
-        ? `# NEW REFERENCE VIDEO TO MATCH\n- ${resolvedRefPath}\nInspect this reference video thoroughly (extract frames + analyze its exact typography, caption style, restraint, color palette, pacing, cutaway rhythm, and audio feel using \`watch\` / \`reverse-any-video\` / \`hyperframes\`). Rebuild the edit so it authentically matches THIS reference style, strip out any generic dark glass widgets or loud yellow captions.`
-        : "",
-      `Update/rebuild the project inside ${existing.workDir}, verify transcription accuracy against the audio (especially contractions and UK phrasing), inspect the updated frames for zero overlaps or low contrast, and render the revised final video to this EXACT path:`,
-      outputFilePath,
-      `Reply with a short 2–3 sentence summary of what you changed.`,
-    ]
-      .filter(Boolean)
-      .join("\n\n");
+    const promptText = worker.provider === "codex-cli"
+      ? buildAutonomousEditorPrompt({
+          prompt: `${existing.prompt}\n\nRevision request:\n${revisionPrompt}`,
+          footagePaths: existing.footagePaths,
+          referenceLocalPath: resolvedRefPath,
+          outputFilePath,
+          workDir: existing.workDir,
+        })
+      : [
+          `The creator reviewed the previous render and wants these revisions:`,
+          `"${revisionPrompt}"`,
+          buildBrandStyleSnippet(),
+          resolvedRefPath
+            ? `# NEW REFERENCE VIDEO TO MATCH\n- ${resolvedRefPath}\nInspect this reference video thoroughly (extract frames + analyze its exact typography, caption style, restraint, color palette, pacing, cutaway rhythm, and audio feel using \`watch\` / \`reverse-any-video\` / \`hyperframes\`). Rebuild the edit so it authentically matches THIS reference style, strip out any generic dark glass widgets or loud yellow captions.`
+            : "",
+          `Update/rebuild the project inside ${existing.workDir}, verify transcription accuracy against the audio (especially contractions and UK phrasing), inspect the updated frames for zero overlaps or low contrast, and render the revised final video to this EXACT path:`,
+          outputFilePath,
+          `Reply with a short 2–3 sentence summary of what you changed.`,
+        ]
+          .filter(Boolean)
+          .join("\n\n");
 
     const addDirs = collectAddDirs(existing.footagePaths, resolvedRefPath);
 
-    spawnClaudeVideoWorker({
+    spawnVideoWorker({
       jobId,
       workDir: existing.workDir,
       promptText,
       outputFilePath,
       addDirs,
       resumeSessionId: existing.claudeSessionId,
-      model: editorModel,
+      worker,
     });
-  })();
+  });
 
   return updated;
 }
 
 export function cancelAutonomousVideoJob(jobId: string): boolean {
   const proc = getProcMap().get(jobId);
-  if (proc) {
-    try {
-      proc.kill("SIGTERM");
-    } catch {}
-    getProcMap().delete(jobId);
-  }
+  if (proc) stopWorker(proc);
   const updated = updateJob(jobId, (j) => ({
     ...j,
     status: "canceled",

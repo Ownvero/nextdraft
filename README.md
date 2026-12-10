@@ -38,7 +38,7 @@
 | **Director** | Head orchestrator. Routes work between agents and keeps full project continuity. |
 | **Scout** | Finds outlier videos and visually inspects references with `yt-dlp`, `ffmpeg` and `whisper-cli`. |
 | **Script** | Drafts hooks and talking-point scripts in your voice. Confirmed scripts save into project folders without overwriting older takes. |
-| **Cutter** | Autonomous video editor (Claude Opus + HyperFrames + FFmpeg + Whisper) with rough-cut playback, a revision loop and 1-click export to Premiere Pro, DaVinci Resolve and Bang On Pro. |
+| **Cutter** | Autonomous video editor (Claude or ChatGPT via CLI, with HyperFrames, FFmpeg and Whisper) with rough-cut playback, a revision loop and 1-click export to Premiere Pro, DaVinci Resolve and Bang On Pro. |
 | **Outreach** | Watches Gmail for brand deals, drafts 3 tailored replies from your rate card, pings you on macOS or Telegram, and keeps a persistent **Outreach Inbox**. |
 | **Publisher** | Full-screen **Publish** hub: video preview, content plan, **MP4 → TikTok Drafts**, **local MP4 → Instagram Reels** (via a temporary `cloudflared` tunnel). |
 

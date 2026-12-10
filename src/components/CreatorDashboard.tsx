@@ -329,6 +329,7 @@ export default function CreatorDashboard() {
   const [chatPicking, setChatPicking] = useState<null | "files" | "folder" | "ref">(null);
   const [inspectorRevision, setInspectorRevision] = useState("");
   const [revisingInspector, setRevisingInspector] = useState(false);
+  const [retryingCutter, setRetryingCutter] = useState(false);
   const [activeScriptFolder, setActiveScriptFolder] = useState("All");
 
   // Brain & Settings
@@ -909,6 +910,24 @@ export default function CreatorDashboard() {
     }
   };
 
+  const handleRetryCutter = async (job: VideoJob) => {
+    setRetryingCutter(true);
+    try {
+      const res = await fetch("/api/video-jobs", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "retry", jobId: job.id }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw new Error(body.error || "Could not retry the edit.");
+      await fetchState();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not retry the edit.");
+    } finally {
+      setRetryingCutter(false);
+    }
+  };
+
   const handleUpdateLeadStatus = async (
     lead: OutreachLead,
     status: OutreachLead["status"]
@@ -1138,6 +1157,8 @@ export default function CreatorDashboard() {
           ? "Outreach is working on your brand deal plan..."
           : "Director is thinking..."
       }`
+    : projectJob?.status === "failed"
+    ? "Cutter stopped before finishing the edit."
     : projectJob?.outputVideoPath || activeCard?.renderedVideoPath
     ? "The rough cut is ready for review."
     : activeCard?.script
@@ -1955,6 +1976,22 @@ export default function CreatorDashboard() {
                       </div>
                     )}
 
+                    {(projectJob?.status === "failed" || projectJob?.status === "canceled") && (
+                      <div className="mt-3 space-y-2 text-xs">
+                        {projectJob.error && (
+                          <p className="text-[var(--color-text-error)]">{projectJob.error}</p>
+                        )}
+                        <button
+                          type="button"
+                          disabled={retryingCutter}
+                          onClick={() => handleRetryCutter(projectJob)}
+                          className="hud-cta rounded-lg px-3 py-1.5 text-xs disabled:opacity-40"
+                        >
+                          {retryingCutter ? "Retrying…" : "Retry edit"}
+                        </button>
+                      </div>
+                    )}
+
                     <div className="mt-4 space-y-2 border-t border-[var(--color-border)] pt-3.5 text-xs">
                       <div className="flex justify-between">
                         <span className="text-[11px] uppercase tracking-wider text-secondary">
@@ -1982,6 +2019,10 @@ export default function CreatorDashboard() {
                         <span className="font-medium text-primary">
                           {cutterRunning
                             ? "Rendering live..."
+                            : projectJob?.status === "failed"
+                            ? "Failed"
+                            : projectJob?.status === "canceled"
+                            ? "Canceled"
                             : projectJob?.outputVideoPath ||
                               activeCard.renderedVideoPath
                             ? "Ready for review"
@@ -2597,6 +2638,12 @@ export default function CreatorDashboard() {
                       Could not load Codex models. Use Auto or update the Codex CLI and select Recheck under Local Tools.
                     </p>
                   )}
+                  {settingsDraft.roleModels.editor.provider !== "claude-cli" &&
+                    settingsDraft.roleModels.editor.provider !== "codex-cli" && (
+                      <p className="mt-3 text-xs text-secondary">
+                        Cutter uses Claude CLI for video edits with this setting. Select ChatGPT Plus CLI to render with ChatGPT.
+                      </p>
+                    )}
                   <div className="mt-4 space-y-2.5">
                     {(Object.keys(AGENT_META) as AgentRole[]).map((role) => (
                       <div
