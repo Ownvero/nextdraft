@@ -5,7 +5,8 @@ import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import {
   exportVideoProject,
-  isBangOnProInstalled,
+  findBangOnEditorAppPath,
+  isBangOnEditorInstalled,
   type ProjectExportFormat,
 } from "@/lib/project-export";
 import { readDb, writeDb } from "@/lib/store";
@@ -16,7 +17,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return NextResponse.json({
-    bangOnInstalled: isBangOnProInstalled(),
+    bangOnInstalled: isBangOnEditorInstalled(),
     platform: process.platform,
   });
 }
@@ -86,7 +87,7 @@ export async function POST(req: NextRequest) {
       extraFootagePaths.push(card.footagePath);
     }
 
-    const title =
+    const fallbackTitle =
       body.title?.trim() ||
       card?.title ||
       job?.title ||
@@ -94,29 +95,45 @@ export async function POST(req: NextRequest) {
 
     const result = await exportVideoProject({
       format,
-      title,
+      title: fallbackTitle,
       primaryVideoPath,
       extraFootagePaths,
+      existingTranscript: card?.transcript,
+      srtPath: card?.srtPath,
+      workDir: job?.workDir,
+      script: card?.script,
+      summary: job?.summary,
     });
 
-    if (card && format === "premiere") {
+    if (card) {
       const idx = db.cards.findIndex((c) => c.id === card.id);
       if (idx !== -1) {
-        db.cards[idx] = {
-          ...db.cards[idx],
-          premiereXmlPath: result.filePath,
-          updatedAt: new Date().toISOString(),
-        };
-        writeDb(db);
+        let changed = false;
+        const nextCard = { ...db.cards[idx] };
+        if (format === "premiere") {
+          nextCard.premiereXmlPath = result.filePath;
+          changed = true;
+        }
+        if (result.transcriptUsed && !nextCard.transcript) {
+          nextCard.transcript = result.transcriptUsed;
+          changed = true;
+        }
+        if (changed) {
+          nextCard.updatedAt = new Date().toISOString();
+          db.cards[idx] = nextCard;
+          writeDb(db);
+        }
       }
     }
 
-    const bangOnInstalled = isBangOnProInstalled();
+    const bangOnAppPath = findBangOnEditorAppPath();
+    const bangOnInstalled = bangOnAppPath !== null;
     let openedInApp = false;
 
-    if (body.openInApp && format === "bangon" && bangOnInstalled) {
+    if (body.openInApp && format === "bangon" && bangOnAppPath) {
       try {
-        await execFileAsync("open", ["-a", "Bang On Pro", result.filePath], {
+        const targetToOpen = result.projectDir || result.filePath;
+        await execFileAsync("open", ["-a", bangOnAppPath, targetToOpen], {
           timeout: 10_000,
         });
         openedInApp = true;

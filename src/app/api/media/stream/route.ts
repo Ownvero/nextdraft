@@ -57,6 +57,7 @@ function getContentType(filePath: string): string {
   if (ext === ".xml" || ext === ".fcpxml" || ext === ".kdenlive") {
     return "application/xml; charset=utf-8";
   }
+  if (ext === ".json") return "application/json; charset=utf-8";
   if (ext === ".srt") return "text/plain; charset=utf-8";
   return "application/octet-stream";
 }
@@ -81,7 +82,8 @@ export async function GET(req: NextRequest) {
   const stat = fs.statSync(resolved);
   const fileSize = stat.size;
   const contentType = getContentType(resolved);
-  const fileName = path.basename(resolved);
+  const customName = searchParams.get("filename")?.replace(/[^a-zA-Z0-9._-]/g, "");
+  const fileName = customName || path.basename(resolved);
   const range = req.headers.get("range");
 
   if (range && !download) {

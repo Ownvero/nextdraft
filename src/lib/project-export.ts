@@ -1,9 +1,25 @@
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
+import { callLlm } from "./llm";
 import type { SpeechSegment, VideoMeta } from "./types";
 import { EXPORTS_DIR, ensureMediaDirs, probeVideo } from "./video-engine";
+
+const execFileAsync = promisify(execFile);
+
+const EXTENDED_PATH = [
+  "/opt/homebrew/bin",
+  "/usr/local/bin",
+  process.env.HOME ? `${process.env.HOME}/.local/bin` : "",
+  process.env.PATH || "",
+]
+  .filter(Boolean)
+  .join(":");
+
+const EXEC_ENV = { ...process.env, PATH: EXTENDED_PATH };
 
 export type ProjectExportFormat = "premiere" | "davinci" | "bangon";
 
@@ -15,7 +31,9 @@ export interface ExportClipInfo {
 
 export interface ProjectExportResult {
   format: ProjectExportFormat;
+  projectTitle: string;
   filePath: string;
+  projectDir?: string;
   filename: string;
   downloadUrl: string;
   clipCount: number;
@@ -23,6 +41,7 @@ export interface ProjectExportResult {
   height: number;
   fps: number;
   durationSec: number;
+  transcriptUsed?: string;
 }
 
 const SUPPORTED_MEDIA_EXTS = new Set([
@@ -51,7 +70,7 @@ function slugifyTitle(title: string): string {
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
       .replace(/^-+|-+$/g, "")
-      .slice(0, 48) || "studio-project"
+      .slice(0, 48) || "studio-edit"
   );
 }
 
@@ -143,40 +162,412 @@ function framesToFcpxmlTime(frames: number, spec: FrameRateSpec): string {
   return `${num / d}/${den / d}s`;
 }
 
-function secondsToMltClock(seconds: number): string {
-  const clamped = Math.max(0, seconds);
-  const totalMs = Math.round(clamped * 1000);
-  const hrs = Math.floor(totalMs / 3_600_000);
-  const mins = Math.floor((totalMs % 3_600_000) / 60_000);
-  const secs = Math.floor((totalMs % 60_000) / 1000);
-  const ms = totalMs % 1000;
-  return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(
-    2,
-    "0"
-  )}:${String(secs).padStart(2, "0")}.${String(ms).padStart(3, "0")}`;
-}
-
-function framesToMltTimecode(frames: number, timebase: number): string {
-  const total = Math.max(0, Math.round(frames));
-  const tb = Math.max(1, timebase);
-  const f = total % tb;
-  const totalSec = Math.floor(total / tb);
-  const s = totalSec % 60;
-  const totalMin = Math.floor(totalSec / 60);
-  const m = totalMin % 60;
-  const h = Math.floor(totalMin / 60);
-  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(
-    s
-  ).padStart(2, "0")}:${String(f).padStart(2, "0")}`;
-}
-
-export function isBangOnProInstalled(): boolean {
-  if (process.platform !== "darwin") return false;
+export function findBangOnEditorAppPath(): string | null {
+  if (process.platform !== "darwin") return null;
   const candidates = [
-    "/Applications/Bang On Pro.app",
-    path.join(os.homedir(), "Applications", "Bang On Pro.app"),
+    path.join(os.homedir(), "Applications", "Bang On Editor.app"),
+    "/Applications/Bang On Editor.app",
+    path.join(os.homedir(), "Applications", "BangOn Editor.app"),
+    "/Applications/BangOn Editor.app",
   ];
-  return candidates.some((p) => fs.existsSync(p));
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return p;
+  }
+  return null;
+}
+
+export function isBangOnEditorInstalled(): boolean {
+  return findBangOnEditorAppPath() !== null;
+}
+
+function findWhisperModelPath(): string | null {
+  const home = os.homedir();
+  const dirs = [
+    path.join(home, ".cache", "hyperframes", "whisper", "models"),
+    path.join(home, "Library", "Application Support", "BangOnEditor", "models"),
+    path.join(home, ".cache", "whisper"),
+  ];
+  const preferredNames = [
+    "ggml-small.en.bin",
+    "ggml-base.en.bin",
+    "ggml-tiny.en.bin",
+    "ggml-medium.en.bin",
+    "ggml-large-v3-turbo.bin",
+  ];
+
+  for (const dir of dirs) {
+    if (!fs.existsSync(dir)) continue;
+    for (const name of preferredNames) {
+      const full = path.join(dir, name);
+      if (fs.existsSync(full)) return full;
+    }
+    try {
+      const anyBin = fs
+        .readdirSync(dir)
+        .find((f) => f.startsWith("ggml-") && f.endsWith(".bin"));
+      if (anyBin) return path.join(dir, anyBin);
+    } catch {}
+  }
+  return null;
+}
+
+function stripSrtOrVtt(raw: string): string {
+  return raw
+    .replace(/^WEBVTT.*$/gim, "")
+    .replace(/^\d+\s*$/gm, "")
+    .replace(
+      /\d{1,2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{1,2}:\d{2}:\d{2}[,.]\d{3}.*$/gm,
+      ""
+    )
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function readTranscriptFromWorkDir(workDir?: string): string {
+  if (!workDir || !fs.existsSync(workDir)) return "";
+  const candidates: string[] = [];
+
+  const walk = (dir: string, depth: number) => {
+    if (depth > 3) return;
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (e.name === "node_modules" || e.name.startsWith(".")) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) {
+        walk(full, depth + 1);
+      } else if (e.isFile()) {
+        const lower = e.name.toLowerCase();
+        if (lower.startsWith("ref_") || lower.startsWith("reference")) {
+          continue;
+        }
+        if (
+          lower.endsWith(".srt") ||
+          lower.endsWith(".vtt") ||
+          lower === "words.json" ||
+          lower === "cut_words.json" ||
+          (lower.includes("transcript") &&
+            (lower.endsWith(".txt") || lower.endsWith(".json")))
+        ) {
+          candidates.push(full);
+        }
+      }
+    }
+  };
+  walk(workDir, 0);
+
+  // Prefer final/cut transcripts over raw ones
+  candidates.sort((a, b) => {
+    const score = (p: string) => {
+      const n = path.basename(p).toLowerCase();
+      if (n.includes("cut_seg")) return 0;
+      if (n.includes("cut_word")) return 1;
+      if (n.endsWith(".srt")) return 2;
+      if (n.includes("transcript")) return 3;
+      return 4;
+    };
+    return score(a) - score(b);
+  });
+
+  for (const file of candidates) {
+    try {
+      const raw = fs.readFileSync(file, "utf-8");
+      if (file.endsWith(".json")) {
+        const parsed = JSON.parse(raw) as
+          | { text?: string; words?: { text?: string; word?: string }[] }
+          | { text?: string; word?: string }[];
+        if (Array.isArray(parsed)) {
+          const text = parsed
+            .map((w) => w.text || w.word || "")
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (text.length >= 12) return text.slice(0, 2000);
+        } else if (parsed.text && parsed.text.trim().length >= 12) {
+          return parsed.text.trim().slice(0, 2000);
+        } else if (Array.isArray(parsed.words)) {
+          const text = parsed.words
+            .map((w) => w.text || w.word || "")
+            .join(" ")
+            .replace(/\s+/g, " ")
+            .trim();
+          if (text.length >= 12) return text.slice(0, 2000);
+        }
+      } else {
+        const cleaned = stripSrtOrVtt(raw);
+        if (cleaned.length >= 12) return cleaned.slice(0, 2000);
+      }
+    } catch {}
+  }
+
+  return "";
+}
+
+async function quickWhisperSnippet(videoPath: string): Promise<string> {
+  const modelPath = findWhisperModelPath();
+  if (!modelPath) return "";
+
+  const tmpWav = path.join(
+    os.tmpdir(),
+    `asklibz-title-${Date.now()}-${Math.random().toString(36).slice(2, 6)}.wav`
+  );
+
+  try {
+    await execFileAsync(
+      "ffmpeg",
+      [
+        "-y",
+        "-i",
+        videoPath,
+        "-t",
+        "15",
+        "-vn",
+        "-ac",
+        "1",
+        "-ar",
+        "16000",
+        "-c:a",
+        "pcm_s16le",
+        tmpWav,
+      ],
+      { env: EXEC_ENV, timeout: 15_000 }
+    );
+
+    const { stdout } = await execFileAsync(
+      "whisper-cli",
+      ["-m", modelPath, "-f", tmpWav, "-nt", "-np", "-l", "en"],
+      { env: EXEC_ENV, timeout: 45_000 }
+    );
+
+    const cleaned = stdout
+      .replace(/\[[^\]]+\]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    return cleaned.slice(0, 1500);
+  } catch {
+    return "";
+  } finally {
+    try {
+      if (fs.existsSync(tmpWav)) fs.unlinkSync(tmpWav);
+    } catch {}
+  }
+}
+
+function cleanScriptForSummary(raw: string): string {
+  return raw
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/\*\*\[[^\]]+\]\*\*/g, " ")
+    .replace(/\[[^\]]+\]/g, " ")
+    .replace(/^#+\s*/gm, "")
+    .replace(/[*_`>#]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function looksLikeRawPromptOrGeneric(title: string): boolean {
+  const t = title.trim().toLowerCase();
+  if (!t || t.length < 3) return true;
+  if (/^(project|video|untitled|new project|clip|edit)\s*\d*$/i.test(t)) {
+    return true;
+  }
+  if (t.length > 60) return true;
+  if (
+    /^(edit|cut|trim|make|add|remove|create|turn|put|can you|please|hey|yo|fix|export|give me|render)\b/i.test(
+      t
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function sanitizeGeneratedTitle(raw: string): string {
+  const line = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find((l) => l.length > 0);
+  if (!line) return "";
+  const cleaned = line
+    .replace(/^(title|project|name|summary)\s*[:\-]\s*/i, "")
+    .replace(/["'`“”‘’]/g, "")
+    .replace(/[^\w\s&+-]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const words = cleaned.split(" ").filter(Boolean).slice(0, 6);
+  if (words.length === 0) return "";
+  return words
+    .map((w) =>
+      w.length <= 2 && /^[A-Z0-9]+$/.test(w)
+        ? w
+        : w.charAt(0).toUpperCase() + w.slice(1)
+    )
+    .join(" ")
+    .slice(0, 48)
+    .trim();
+}
+
+function deterministicTitleFromText(text: string): string {
+  const stripped = text
+    .replace(
+      /^(hey|yo|alright|okay|ok|so|well|listen|look|today|welcome back|guys|bro|right|basically|literally|um|uh|like)[,\s!?.]+/i,
+      ""
+    )
+    .replace(
+      /^(in this video|today i['’]?m going to|i['’]?m gonna|let me show you|i want to show you|so basically)[,\s]+/i,
+      ""
+    )
+    .trim();
+
+  const firstSentence = stripped.split(/[.!?\n]/)[0] || stripped;
+  const stopWords = new Set([
+    "the",
+    "a",
+    "an",
+    "and",
+    "or",
+    "but",
+    "to",
+    "of",
+    "in",
+    "on",
+    "at",
+    "for",
+    "with",
+    "is",
+    "are",
+    "was",
+    "were",
+    "be",
+    "been",
+    "this",
+    "that",
+    "these",
+    "those",
+    "it",
+    "its",
+    "i",
+    "im",
+    "ive",
+    "you",
+    "your",
+    "we",
+    "they",
+    "my",
+    "just",
+    "really",
+    "very",
+    "actually",
+    "basically",
+    "literally",
+    "kind",
+    "sort",
+    "gonna",
+    "going",
+    "want",
+    "like",
+    "so",
+    "right",
+    "now",
+    "here",
+    "there",
+  ]);
+
+  const tokens = firstSentence
+    .replace(/[^a-zA-Z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(Boolean);
+
+  const meaningful = tokens.filter(
+    (w) => !stopWords.has(w.toLowerCase()) && w.length > 1
+  );
+  const chosen = (meaningful.length >= 2 ? meaningful : tokens).slice(0, 5);
+  return sanitizeGeneratedTitle(chosen.join(" "));
+}
+
+export async function deriveSmartProjectTitle(params: {
+  primaryVideoPath: string;
+  hasAudio: boolean;
+  existingTranscript?: string;
+  srtPath?: string;
+  workDir?: string;
+  script?: string;
+  summary?: string;
+  fallbackTitle?: string;
+}): Promise<{ title: string; transcript?: string }> {
+  let transcript = (params.existingTranscript || "").trim();
+
+  if (!transcript && params.srtPath && fs.existsSync(params.srtPath)) {
+    try {
+      transcript = stripSrtOrVtt(fs.readFileSync(params.srtPath, "utf-8"));
+    } catch {}
+  }
+
+  if (!transcript && params.workDir) {
+    transcript = readTranscriptFromWorkDir(params.workDir);
+  }
+
+  if (!transcript && params.hasAudio) {
+    transcript = await quickWhisperSnippet(params.primaryVideoPath);
+  }
+
+  const sourceText =
+    transcript ||
+    (params.script ? cleanScriptForSummary(params.script) : "") ||
+    (params.summary || "").trim();
+
+  if (sourceText.length >= 12) {
+    try {
+      const llmTitle = await Promise.race<string>([
+        callLlm({
+          agent: "scriptwriter",
+          systemPrompt:
+            "You name video editing project files. Output ONLY a crisp, natural 2 to 5 word Title Case project name summarizing the topic of the video transcript. No quotes, no punctuation, no prefixes, no explanations.",
+          userPrompt: `Transcript:\n${sourceText.slice(0, 1200)}`,
+          maxTokens: 24,
+        }).then((r) => sanitizeGeneratedTitle(r.text)),
+        new Promise<string>((resolve) => setTimeout(() => resolve(""), 9_000)),
+      ]);
+
+      if (llmTitle && llmTitle.length >= 3) {
+        return { title: llmTitle, transcript: transcript || undefined };
+      }
+    } catch {
+      // Fall through to deterministic summary
+    }
+
+    const fallbackFromText = deterministicTitleFromText(sourceText);
+    if (fallbackFromText && fallbackFromText.length >= 3) {
+      return { title: fallbackFromText, transcript: transcript || undefined };
+    }
+  }
+
+  if (
+    params.fallbackTitle &&
+    !looksLikeRawPromptOrGeneric(params.fallbackTitle)
+  ) {
+    return {
+      title: sanitizeGeneratedTitle(params.fallbackTitle) || "Studio Edit",
+      transcript: transcript || undefined,
+    };
+  }
+
+  const fileStem = path
+    .parse(params.primaryVideoPath)
+    .name.replace(/[-_]+/g, " ")
+    .trim();
+  const cleanStem = !looksLikeRawPromptOrGeneric(fileStem)
+    ? sanitizeGeneratedTitle(fileStem)
+    : "";
+
+  return {
+    title: cleanStem || "Studio Edit",
+    transcript: transcript || undefined,
+  };
 }
 
 function expandMediaPaths(rawPaths: string[], excludeResolved: string): string[] {
@@ -234,7 +625,7 @@ function buildPremiereXml(params: {
     Math.round(primary.meta.duration * spec.nominalFps)
   );
   const primaryUrl = toPosixFileUrl(primary.filePath, true);
-  const safeTitle = escapeXml(title || "Studio Rough Cut");
+  const safeTitle = escapeXml(title || "Studio Edit");
   const primaryName = escapeXml(primary.name);
 
   let timelineCursor = 0;
@@ -479,7 +870,7 @@ function buildDaVinciFcpxml(params: {
     Math.round(primary.meta.duration * spec.nominalFps)
   );
   const primaryDurationStr = framesToFcpxmlTime(totalSourceFrames, spec);
-  const safeTitle = escapeXml(title || "Studio Rough Cut");
+  const safeTitle = escapeXml(title || "Studio Edit");
   const primaryUrl = toPosixFileUrl(primary.filePath, false);
   const formatName = `FFVideoFormat${primary.meta.height}p${Math.round(
     spec.nominalFps
@@ -582,384 +973,81 @@ ${spineClips.join("\n")}
 `;
 }
 
-function buildBangOnProKdenlive(params: {
+function makeBangOnAssetId(filePath: string, index: number): string {
+  const stem = path
+    .parse(filePath)
+    .name.replace(/[^a-zA-Z0-9_-]+/g, "_")
+    .slice(0, 32);
+  const hash = crypto
+    .createHash("sha1")
+    .update(filePath)
+    .digest("hex")
+    .slice(0, 6);
+  return `${stem || `clip_${index}`}_${hash}`;
+}
+
+function buildBangOnEditorProjectJson(params: {
   title: string;
   primary: ExportClipInfo;
   extraClips: ExportClipInfo[];
   segments: SpeechSegment[];
 }): string {
   const { title, primary, extraClips, segments } = params;
-  const spec = resolveFrameRateSpec(primary.meta.fps);
-  const w = primary.meta.width || 1920;
-  const h = primary.meta.height || 1080;
-  const aspectDiv = gcd(w, h);
-  const darNum = Math.round(w / aspectDiv);
-  const darDen = Math.round(h / aspectDiv);
+  // Swift ISO8601DateFormatter expects UTC without fractional seconds
+  const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
-  const totalSourceFrames = Math.max(
-    1,
-    Math.round(primary.meta.duration * spec.nominalFps)
-  );
-  const primaryOutSec = Math.max(0.04, (totalSourceFrames - 1) / spec.nominalFps);
-  const primaryOutClock = secondsToMltClock(primaryOutSec);
+  const allClips = [primary, ...extraClips];
+  const primaryAssetId = makeBangOnAssetId(primary.filePath, 0);
+
+  const media = allClips.map((clip, idx) => {
+    const spec = resolveFrameRateSpec(clip.meta.fps);
+    const id = idx === 0 ? primaryAssetId : makeBangOnAssetId(clip.filePath, idx);
+    return {
+      duration: Math.max(0.1, Number(clip.meta.duration || 0)),
+      fpsDen: spec.fpsDen,
+      fpsNum: spec.fpsNum,
+      hasAudio: Boolean(clip.meta.hasAudio),
+      height: clip.meta.height || 0,
+      id,
+      path: path.resolve(clip.filePath),
+      width: clip.meta.width || 0,
+    };
+  });
 
   const activeSegments =
     segments.length > 0
       ? segments
       : [{ start: 0, end: Math.max(0.1, primary.meta.duration) }];
 
-  const seqUuid = `{${crypto.randomUUID()}}`;
-  const docId = String(Date.now());
-  const safeTitle = escapeXml(title || "Studio Rough Cut");
-  const primaryId = "4";
-
-  // Build timeline entries for V1 (playlist4 / track index 2) and A1 (playlist2 / track index 1)
-  let timelineFrames = 0;
-  const videoEntries: string[] = [];
-  const audioEntries: string[] = [];
-  const avGroups: {
-    children: { data: string; leaf: string; type: string }[];
-    type: string;
-  }[] = [];
-
-  activeSegments.forEach((seg) => {
-    const inFrame = Math.max(0, Math.round(seg.start * spec.nominalFps));
-    const outFrame = Math.min(
-      totalSourceFrames - 1,
-      Math.max(inFrame, Math.round(seg.end * spec.nominalFps) - 1)
+  const clips = activeSegments.map((seg) => {
+    const srcIn = Math.max(0, Number(seg.start));
+    const srcOut = Math.min(
+      Math.max(0.1, primary.meta.duration),
+      Math.max(srcIn + 0.04, Number(seg.end))
     );
-    const segFrames = Math.max(1, outFrame - inFrame + 1);
-    const inClock = secondsToMltClock(inFrame / spec.nominalFps);
-    const outClock = secondsToMltClock(outFrame / spec.nominalFps);
-
-    videoEntries.push(`  <entry producer="chain_v_0" in="${inClock}" out="${outClock}">
-   <property name="kdenlive:id">${primaryId}</property>
-  </entry>`);
-
-    if (primary.meta.hasAudio) {
-      audioEntries.push(`  <entry producer="chain_a_0" in="${inClock}" out="${outClock}">
-   <property name="kdenlive:id">${primaryId}</property>
-  </entry>`);
-      avGroups.push({
-        children: [
-          { data: `2:${timelineFrames}`, leaf: "clip", type: "Leaf" },
-          { data: `1:${timelineFrames}`, leaf: "clip", type: "Leaf" },
-        ],
-        type: "AVSplit",
-      });
-    }
-
-    timelineFrames += segFrames;
+    return {
+      assetId: primaryAssetId,
+      id: crypto.randomUUID().toUpperCase(),
+      srcIn,
+      srcOut,
+    };
   });
 
-  const seqOutSec = Math.max(0.04, (timelineFrames - 1) / spec.nominalFps);
-  const seqOutClock = secondsToMltClock(seqOutSec);
-  const blackOutClock = secondsToMltClock(Math.max(seqOutSec + 600, 1200));
-  const seqDurationTc = framesToMltTimecode(timelineFrames, spec.timebase);
-  const seqHash = crypto
-    .createHash("md5")
-    .update(`${title}:${primary.filePath}`)
-    .digest("hex");
-
-  const makeChainXml = (
-    chainId: string,
-    clip: ExportClipInfo,
-    kdenliveId: string,
-    mode: "bin" | "video" | "audio"
-  ) => {
-    const cFrames = Math.max(
-      1,
-      Math.round(clip.meta.duration * spec.nominalFps)
-    );
-    const cOut = secondsToMltClock(Math.max(0.04, (cFrames - 1) / spec.nominalFps));
-    const clipType = clip.meta.width > 0 && clip.meta.height > 0 ? "0" : "1";
-    const testProps =
-      mode === "video"
-        ? `  <property name="set.test_audio">1</property>
-  <property name="set.test_image">0</property>`
-        : mode === "audio"
-        ? `  <property name="set.test_audio">0</property>
-  <property name="set.test_image">1</property>`
-        : "";
-    const fileSize = clip.meta.sizeBytes || 0;
-    return ` <chain id="${chainId}" out="${cOut}">
-  <property name="length">${cFrames}</property>
-  <property name="eof">pause</property>
-  <property name="resource">${escapeXml(path.resolve(clip.filePath))}</property>
-  <property name="mlt_service">avformat-novalidate</property>
-  <property name="seekable">1</property>
-  <property name="kdenlive:clipname">${escapeXml(clip.name)}</property>
-  <property name="kdenlive:clip_type">${clipType}</property>
-  <property name="kdenlive:folderid">-1</property>
-  <property name="kdenlive:id">${kdenliveId}</property>
-  <property name="kdenlive:file_size">${fileSize}</property>
-${testProps ? `${testProps}\n` : ""} </chain>`;
+  const projectObj = {
+    aspectRatio: "source",
+    clips,
+    createdAt: nowIso,
+    media,
+    name: title || "Studio Edit",
+    notes: [],
+    order: media.map((m) => m.id),
+    pacing: "tight",
+    removed: [],
+    updatedAt: nowIso,
+    version: 2,
   };
 
-  const extraChainsXml: string[] = [];
-  const extraBinEntries: string[] = [];
-  extraClips.forEach((clip, idx) => {
-    const cid = `chain_bin_${idx + 1}`;
-    const kid = String(5 + idx);
-    const cFrames = Math.max(
-      1,
-      Math.round(clip.meta.duration * spec.nominalFps)
-    );
-    const cOut = secondsToMltClock(Math.max(0.04, (cFrames - 1) / spec.nominalFps));
-    extraChainsXml.push(makeChainXml(cid, clip, kid, "bin"));
-    extraBinEntries.push(
-      `  <entry producer="${cid}" in="00:00:00.000" out="${cOut}"/>`
-    );
-  });
-
-  const groupsJson = JSON.stringify(avGroups, null, 4);
-
-  return `<?xml version='1.0' encoding='utf-8'?>
-<mlt LC_NUMERIC="C" producer="main_bin" version="7.22.0" root="">
- <profile frame_rate_num="${spec.fpsNum}" frame_rate_den="${spec.fpsDen}" width="${w}" height="${h}" progressive="1" sample_aspect_num="1" sample_aspect_den="1" display_aspect_num="${darNum}" display_aspect_den="${darDen}" colorspace="709" description="${w}x${h} ${spec.timebase} fps"/>
- <producer id="producer0" in="00:00:00.000" out="${blackOutClock}">
-  <property name="length">2147483647</property>
-  <property name="eof">continue</property>
-  <property name="resource">black</property>
-  <property name="aspect_ratio">1</property>
-  <property name="mlt_service">color</property>
-  <property name="kdenlive:playlistid">black_track</property>
-  <property name="mlt_image_format">rgba</property>
-  <property name="set.test_audio">0</property>
- </producer>
-${makeChainXml("chain_bin_0", primary, primaryId, "bin")}
-${makeChainXml("chain_v_0", primary, primaryId, "video")}
-${
-  primary.meta.hasAudio
-    ? `${makeChainXml("chain_a_0", primary, primaryId, "audio")}\n`
-    : ""
-}${extraChainsXml.length ? `${extraChainsXml.join("\n")}\n` : ""} <playlist id="playlist0">
-  <property name="kdenlive:audio_track">1</property>
- </playlist>
- <playlist id="playlist1">
-  <property name="kdenlive:audio_track">1</property>
- </playlist>
- <tractor id="tractor0" in="00:00:00.000">
-  <property name="kdenlive:audio_track">1</property>
-  <property name="kdenlive:trackheight">67</property>
-  <property name="kdenlive:timeline_active">1</property>
-  <property name="kdenlive:collapsed">0</property>
-  <property name="kdenlive:thumbs_format"/>
-  <property name="kdenlive:audio_rec"/>
-  <track hide="video" producer="playlist0"/>
-  <track hide="video" producer="playlist1"/>
-  <filter id="filter0">
-   <property name="window">75</property>
-   <property name="max_gain">20dB</property>
-   <property name="mlt_service">volume</property>
-   <property name="internal_added">237</property>
-   <property name="disable">1</property>
-  </filter>
-  <filter id="filter1">
-   <property name="channel">-1</property>
-   <property name="mlt_service">panner</property>
-   <property name="internal_added">237</property>
-   <property name="start">0.5</property>
-   <property name="disable">1</property>
-  </filter>
-  <filter id="filter2">
-   <property name="iec_scale">0</property>
-   <property name="mlt_service">audiolevel</property>
-   <property name="dbpeak">1</property>
-   <property name="disable">1</property>
-  </filter>
- </tractor>
- <playlist id="playlist2">
-  <property name="kdenlive:audio_track">1</property>
-${audioEntries.join("\n")}
- </playlist>
- <playlist id="playlist3">
-  <property name="kdenlive:audio_track">1</property>
- </playlist>
- <tractor id="tractor1" in="00:00:00.000"${
-   primary.meta.hasAudio ? ` out="${seqOutClock}"` : ""
- }>
-  <property name="kdenlive:audio_track">1</property>
-  <property name="kdenlive:trackheight">67</property>
-  <property name="kdenlive:timeline_active">1</property>
-  <property name="kdenlive:collapsed">0</property>
-  <property name="kdenlive:thumbs_format"/>
-  <property name="kdenlive:audio_rec"/>
-  <track hide="video" producer="playlist2"/>
-  <track hide="video" producer="playlist3"/>
-  <filter id="filter3">
-   <property name="window">75</property>
-   <property name="max_gain">20dB</property>
-   <property name="mlt_service">volume</property>
-   <property name="internal_added">237</property>
-   <property name="disable">1</property>
-  </filter>
-  <filter id="filter4">
-   <property name="channel">-1</property>
-   <property name="mlt_service">panner</property>
-   <property name="internal_added">237</property>
-   <property name="start">0.5</property>
-   <property name="disable">1</property>
-  </filter>
-  <filter id="filter5">
-   <property name="iec_scale">0</property>
-   <property name="mlt_service">audiolevel</property>
-   <property name="dbpeak">1</property>
-   <property name="disable">1</property>
-  </filter>
- </tractor>
- <playlist id="playlist4">
-${videoEntries.join("\n")}
- </playlist>
- <playlist id="playlist5"/>
- <tractor id="tractor2" in="00:00:00.000" out="${seqOutClock}">
-  <property name="kdenlive:trackheight">67</property>
-  <property name="kdenlive:timeline_active">1</property>
-  <property name="kdenlive:collapsed">0</property>
-  <property name="kdenlive:thumbs_format"/>
-  <property name="kdenlive:audio_rec"/>
-  <track hide="audio" producer="playlist4"/>
-  <track hide="audio" producer="playlist5"/>
- </tractor>
- <playlist id="playlist6"/>
- <playlist id="playlist7"/>
- <tractor id="tractor3" in="00:00:00.000">
-  <property name="kdenlive:trackheight">67</property>
-  <property name="kdenlive:timeline_active">1</property>
-  <property name="kdenlive:collapsed">0</property>
-  <property name="kdenlive:thumbs_format"/>
-  <property name="kdenlive:audio_rec"/>
-  <track hide="audio" producer="playlist6"/>
-  <track hide="audio" producer="playlist7"/>
- </tractor>
- <tractor id="tractor4" in="00:00:00.000" out="${seqOutClock}">
-  <property name="kdenlive:duration">${seqDurationTc}</property>
-  <property name="kdenlive:maxduration">${timelineFrames}</property>
-  <property name="kdenlive:clipname">${safeTitle}</property>
-  <property name="kdenlive:description"/>
-  <property name="kdenlive:uuid">${seqUuid}</property>
-  <property name="kdenlive:producer_type">17</property>
-  <property name="kdenlive:id">3</property>
-  <property name="kdenlive:clip_type">0</property>
-  <property name="kdenlive:file_hash">${seqHash}</property>
-  <property name="kdenlive:folderid">2</property>
-  <property name="kdenlive:sequenceproperties.activeTrack">2</property>
-  <property name="kdenlive:sequenceproperties.audioChannels">2</property>
-  <property name="kdenlive:sequenceproperties.audioTarget">1</property>
-  <property name="kdenlive:sequenceproperties.disablepreview">0</property>
-  <property name="kdenlive:sequenceproperties.documentuuid">${seqUuid}</property>
-  <property name="kdenlive:sequenceproperties.hasAudio">${
-    primary.meta.hasAudio ? "1" : "0"
-  }</property>
-  <property name="kdenlive:sequenceproperties.hasVideo">1</property>
-  <property name="kdenlive:sequenceproperties.position">0</property>
-  <property name="kdenlive:sequenceproperties.scrollPos">0</property>
-  <property name="kdenlive:sequenceproperties.tracks">4</property>
-  <property name="kdenlive:sequenceproperties.tracksCount">4</property>
-  <property name="kdenlive:sequenceproperties.verticalzoom">1</property>
-  <property name="kdenlive:sequenceproperties.videoTarget">2</property>
-  <property name="kdenlive:sequenceproperties.zonein">0</property>
-  <property name="kdenlive:sequenceproperties.zoneout">${Math.min(
-    75,
-    timelineFrames
-  )}</property>
-  <property name="kdenlive:sequenceproperties.zoom">8</property>
-  <property name="kdenlive:sequenceproperties.groups">${escapeXml(groupsJson)}
-</property>
-  <property name="kdenlive:sequenceproperties.guides">[
-]
-</property>
-  <track producer="producer0"/>
-  <track producer="tractor0"/>
-  <track producer="tractor1"/>
-  <track producer="tractor2"/>
-  <track producer="tractor3"/>
-  <transition id="transition0">
-   <property name="a_track">0</property>
-   <property name="b_track">1</property>
-   <property name="mlt_service">mix</property>
-   <property name="kdenlive_id">mix</property>
-   <property name="internal_added">237</property>
-   <property name="always_active">1</property>
-   <property name="accepts_blanks">1</property>
-   <property name="sum">1</property>
-  </transition>
-  <transition id="transition1">
-   <property name="a_track">0</property>
-   <property name="b_track">2</property>
-   <property name="mlt_service">mix</property>
-   <property name="kdenlive_id">mix</property>
-   <property name="internal_added">237</property>
-   <property name="always_active">1</property>
-   <property name="accepts_blanks">1</property>
-   <property name="sum">1</property>
-  </transition>
-  <transition id="transition2">
-   <property name="a_track">0</property>
-   <property name="b_track">3</property>
-   <property name="compositing">0</property>
-   <property name="distort">0</property>
-   <property name="rotate_center">0</property>
-   <property name="mlt_service">qtblend</property>
-   <property name="kdenlive_id">qtblend</property>
-   <property name="always_active">1</property>
-   <property name="internal_added">237</property>
-  </transition>
-  <transition id="transition3">
-   <property name="a_track">0</property>
-   <property name="b_track">4</property>
-   <property name="compositing">0</property>
-   <property name="distort">0</property>
-   <property name="rotate_center">0</property>
-   <property name="mlt_service">qtblend</property>
-   <property name="kdenlive_id">qtblend</property>
-   <property name="always_active">1</property>
-   <property name="internal_added">237</property>
-  </transition>
-  <filter id="filter6">
-   <property name="window">75</property>
-   <property name="max_gain">20dB</property>
-   <property name="mlt_service">volume</property>
-   <property name="internal_added">237</property>
-   <property name="disable">1</property>
-  </filter>
-  <filter id="filter7">
-   <property name="channel">-1</property>
-   <property name="mlt_service">panner</property>
-   <property name="internal_added">237</property>
-   <property name="start">0.5</property>
-   <property name="disable">1</property>
-  </filter>
- </tractor>
- <playlist id="main_bin">
-  <property name="kdenlive:folder.-1.2">Sequences</property>
-  <property name="kdenlive:docproperties.activetimeline">${seqUuid}</property>
-  <property name="kdenlive:docproperties.audioChannels">2</property>
-  <property name="kdenlive:docproperties.compositing">1</property>
-  <property name="kdenlive:docproperties.documentid">${docId}</property>
-  <property name="kdenlive:docproperties.enableTimelineZone">0</property>
-  <property name="kdenlive:docproperties.enableexternalproxy">0</property>
-  <property name="kdenlive:docproperties.enableproxy">0</property>
-  <property name="kdenlive:docproperties.generateimageproxy">0</property>
-  <property name="kdenlive:docproperties.generateproxy">0</property>
-  <property name="kdenlive:docproperties.kdenliveversion">24.08.3</property>
-  <property name="kdenlive:docproperties.opensequences">${seqUuid}</property>
-  <property name="kdenlive:docproperties.seekOffset">30000</property>
-  <property name="kdenlive:docproperties.uuid">${seqUuid}</property>
-  <property name="kdenlive:docproperties.version">1.1</property>
-  <property name="kdenlive:expandedFolders"/>
-  <property name="kdenlive:binZoom">0</property>
-  <property name="kdenlive:documentnotes"/>
-  <property name="xml_retain">1</property>
-  <entry producer="chain_bin_0" in="00:00:00.000" out="${primaryOutClock}"/>
-${extraBinEntries.length ? `${extraBinEntries.join("\n")}\n` : ""}  <entry producer="tractor4" in="00:00:00.000" out="${seqOutClock}"/>
- </playlist>
- <tractor id="tractor5" in="00:00:00.000" out="${seqOutClock}">
-  <property name="kdenlive:projectTractor">1</property>
-  <track producer="tractor4" in="00:00:00.000" out="${seqOutClock}"/>
- </tractor>
-</mlt>
-`;
+  return JSON.stringify(projectObj, null, 2) + "\n";
 }
 
 export async function exportVideoProject(params: {
@@ -968,6 +1056,11 @@ export async function exportVideoProject(params: {
   primaryVideoPath: string;
   extraFootagePaths?: string[];
   segments?: SpeechSegment[];
+  existingTranscript?: string;
+  srtPath?: string;
+  workDir?: string;
+  script?: string;
+  summary?: string;
 }): Promise<ProjectExportResult> {
   ensureMediaDirs();
 
@@ -983,6 +1076,19 @@ export async function exportVideoProject(params: {
     meta: primaryMeta,
   };
 
+  const smart = await deriveSmartProjectTitle({
+    primaryVideoPath: resolvedPrimary,
+    hasAudio: primaryMeta.hasAudio,
+    existingTranscript: params.existingTranscript,
+    srtPath: params.srtPath,
+    workDir: params.workDir,
+    script: params.script,
+    summary: params.summary,
+    fallbackTitle: params.title,
+  });
+
+  const projectTitle = smart.title;
+
   const extraPaths = expandMediaPaths(
     params.extraFootagePaths || [],
     resolvedPrimary
@@ -997,59 +1103,99 @@ export async function exportVideoProject(params: {
         meta: m,
       });
     } catch {
-      // Skip non-media or unreadable files silently
+      // Skip non-media or unreadable files
     }
   }
 
   const segments = params.segments || [];
-  const slug = slugifyTitle(params.title || path.parse(resolvedPrimary).name);
-
-  let ext: string;
-  let suffix: string;
-  let content: string;
+  const slug = slugifyTitle(projectTitle);
 
   if (params.format === "premiere") {
-    ext = ".xml";
-    suffix = "premiere";
-    content = buildPremiereXml({
-      title: params.title,
+    const content = buildPremiereXml({
+      title: projectTitle,
       primary,
       extraClips,
       segments,
     });
-  } else if (params.format === "davinci") {
-    ext = ".fcpxml";
-    suffix = "davinci";
-    content = buildDaVinciFcpxml({
-      title: params.title,
-      primary,
-      extraClips,
-      segments,
-    });
-  } else {
-    ext = ".kdenlive";
-    suffix = "bangonpro";
-    content = buildBangOnProKdenlive({
-      title: params.title,
-      primary,
-      extraClips,
-      segments,
-    });
+    const filename = `${slug}-premiere.xml`;
+    const outPath = path.join(EXPORTS_DIR, filename);
+    fs.writeFileSync(outPath, content, "utf-8");
+
+    return {
+      format: params.format,
+      projectTitle,
+      filePath: outPath,
+      filename,
+      downloadUrl: `/api/media/stream?path=${encodeURIComponent(
+        outPath
+      )}&download=1&filename=${encodeURIComponent(filename)}`,
+      clipCount: 1 + extraClips.length,
+      width: primaryMeta.width,
+      height: primaryMeta.height,
+      fps: primaryMeta.fps,
+      durationSec: primaryMeta.duration,
+      transcriptUsed: smart.transcript,
+    };
   }
 
-  const filename = `${slug}-${suffix}${ext}`;
-  const outPath = path.join(EXPORTS_DIR, filename);
+  if (params.format === "davinci") {
+    const content = buildDaVinciFcpxml({
+      title: projectTitle,
+      primary,
+      extraClips,
+      segments,
+    });
+    const filename = `${slug}-davinci.fcpxml`;
+    const outPath = path.join(EXPORTS_DIR, filename);
+    fs.writeFileSync(outPath, content, "utf-8");
+
+    return {
+      format: params.format,
+      projectTitle,
+      filePath: outPath,
+      filename,
+      downloadUrl: `/api/media/stream?path=${encodeURIComponent(
+        outPath
+      )}&download=1&filename=${encodeURIComponent(filename)}`,
+      clipCount: 1 + extraClips.length,
+      width: primaryMeta.width,
+      height: primaryMeta.height,
+      fps: primaryMeta.fps,
+      durationSec: primaryMeta.duration,
+      transcriptUsed: smart.transcript,
+    };
+  }
+
+  // Native Bang On Editor project folder containing project.json
+  const projectDir = path.join(EXPORTS_DIR, `${slug}-bangon-editor`);
+  if (!fs.existsSync(projectDir)) {
+    fs.mkdirSync(projectDir, { recursive: true });
+  }
+  const outPath = path.join(projectDir, "project.json");
+  const content = buildBangOnEditorProjectJson({
+    title: projectTitle,
+    primary,
+    extraClips,
+    segments,
+  });
   fs.writeFileSync(outPath, content, "utf-8");
+
+  const downloadFilename = `${slug}-bangon-editor.json`;
 
   return {
     format: params.format,
+    projectTitle,
     filePath: outPath,
-    filename,
-    downloadUrl: `/api/media/stream?path=${encodeURIComponent(outPath)}&download=1`,
+    projectDir,
+    filename: downloadFilename,
+    downloadUrl: `/api/media/stream?path=${encodeURIComponent(
+      outPath
+    )}&download=1&filename=${encodeURIComponent(downloadFilename)}`,
     clipCount: 1 + extraClips.length,
     width: primaryMeta.width,
     height: primaryMeta.height,
     fps: primaryMeta.fps,
     durationSec: primaryMeta.duration,
+    transcriptUsed: smart.transcript,
   };
 }

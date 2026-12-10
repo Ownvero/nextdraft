@@ -17,7 +17,7 @@ interface ProjectExportBarProps {
 const FORMATS: { id: ExportFormat; label: string; ext: string }[] = [
   { id: "premiere", label: "Premiere", ext: ".xml" },
   { id: "davinci", label: "DaVinci", ext: ".fcpxml" },
-  { id: "bangon", label: "Bang On Pro", ext: ".kdenlive" },
+  { id: "bangon", label: "Bang On Editor", ext: ".json" },
 ];
 
 export default function ProjectExportBar({
@@ -79,7 +79,7 @@ export default function ProjectExportBar({
       }
 
       if (openInApp && data.openedInApp) {
-        onToast(`Opened ${data.filename} in Bang On Pro`);
+        onToast(`Opened "${data.projectTitle || data.filename}" in Bang On Editor`);
         return;
       }
 
@@ -92,7 +92,7 @@ export default function ProjectExportBar({
           ? "Premiere Pro"
           : format === "davinci"
           ? "DaVinci Resolve"
-          : "Bang On Pro";
+          : "Bang On Editor";
       onToast(`Exported ${targetLabel} project (${data.filename})`);
     } catch {
       onToast("Could not export project file");
@@ -133,7 +133,7 @@ export default function ProjectExportBar({
             ) : (
               <ExternalLink className="h-3 w-3" />
             )}
-            Open in Bang On Pro
+            Open in Bang On Editor
           </button>
         )}
       </div>
@@ -180,7 +180,7 @@ export default function ProjectExportBar({
           ) : (
             <ExternalLink className="h-3.5 w-3.5" />
           )}
-          Open directly in Bang On Pro
+          Open directly in Bang On Editor
         </button>
       )}
     </div>
