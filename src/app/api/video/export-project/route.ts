@@ -132,7 +132,7 @@ export async function POST(req: NextRequest) {
 
     if (body.openInApp && format === "bangon" && bangOnAppPath) {
       try {
-        const targetToOpen = result.filePath || result.projectDir;
+        const targetToOpen = result.filePath;
         await execFileAsync("open", ["-a", bangOnAppPath, targetToOpen], {
           timeout: 10_000,
         });
