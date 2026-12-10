@@ -82,6 +82,7 @@ chmod +x scripts/build-mac-app.sh
 
 ## Privacy & Security
 
+- Binds strictly to `127.0.0.1` (localhost only, not exposed to your Wi-Fi/LAN) and enforces same-origin / localhost host checks on `/api/*` routes via [src/middleware.ts](src/middleware.ts).
 - `data/db.json`, `data/brain/*.md`, `data/media/`, and `data/video-jobs/` are excluded in `.gitignore`.
 - Fresh clones automatically initialize `data/brain/` from the clean starter templates in `data/brain-templates/`.
 
