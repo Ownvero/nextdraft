@@ -29,6 +29,30 @@ export interface ExportClipInfo {
   meta: VideoMeta;
 }
 
+export interface OverlayLayer {
+  filePath: string;
+  label: string;
+  startSec: number;
+  durationSec: number;
+  meta: VideoMeta;
+}
+
+export interface MusicLayer {
+  filePath: string;
+  label: string;
+  startSec: number;
+  durationSec: number;
+  gainDb: number;
+  fadeIn: number;
+  fadeOut: number;
+}
+
+export interface TimedWord {
+  text: string;
+  start: number;
+  end: number;
+}
+
 export interface ProjectExportResult {
   format: ProjectExportFormat;
   projectTitle: string;
@@ -37,6 +61,9 @@ export interface ProjectExportResult {
   filename: string;
   downloadUrl: string;
   clipCount: number;
+  cutCount: number;
+  hasOverlayTrack: boolean;
+  hasMusicTrack: boolean;
   width: number;
   height: number;
   fps: number;
@@ -261,7 +288,6 @@ function readTranscriptFromWorkDir(workDir?: string): string {
   };
   walk(workDir, 0);
 
-  // Prefer final/cut transcripts over raw ones
   candidates.sort((a, b) => {
     const score = (p: string) => {
       const n = path.basename(p).toLowerCase();
@@ -279,11 +305,14 @@ function readTranscriptFromWorkDir(workDir?: string): string {
       const raw = fs.readFileSync(file, "utf-8");
       if (file.endsWith(".json")) {
         const parsed = JSON.parse(raw) as
-          | { text?: string; words?: { text?: string; word?: string }[] }
-          | { text?: string; word?: string }[];
+          | {
+              text?: string;
+              words?: { text?: string; word?: string; w?: string }[];
+            }
+          | { text?: string; word?: string; w?: string }[];
         if (Array.isArray(parsed)) {
           const text = parsed
-            .map((w) => w.text || w.word || "")
+            .map((w) => w.text || w.word || w.w || "")
             .join(" ")
             .replace(/\s+/g, " ")
             .trim();
@@ -292,7 +321,7 @@ function readTranscriptFromWorkDir(workDir?: string): string {
           return parsed.text.trim().slice(0, 2000);
         } else if (Array.isArray(parsed.words)) {
           const text = parsed.words
-            .map((w) => w.text || w.word || "")
+            .map((w) => w.text || w.word || w.w || "")
             .join(" ")
             .replace(/\s+/g, " ")
             .trim();
@@ -306,6 +335,319 @@ function readTranscriptFromWorkDir(workDir?: string): string {
   }
 
   return "";
+}
+
+function parseSegmentsRaw(raw: unknown): SpeechSegment[] {
+  if (!Array.isArray(raw)) return [];
+  const segs: SpeechSegment[] = [];
+  for (const item of raw) {
+    if (Array.isArray(item) && item.length >= 2) {
+      const s = Number(item[0]);
+      const e = Number(item[1]);
+      if (Number.isFinite(s) && Number.isFinite(e) && e > s + 0.04) {
+        segs.push({ start: s, end: e });
+      }
+    } else if (item && typeof item === "object") {
+      const obj = item as { start?: unknown; end?: unknown; in?: unknown; out?: unknown };
+      const s = Number(obj.start ?? obj.in);
+      const e = Number(obj.end ?? obj.out);
+      if (Number.isFinite(s) && Number.isFinite(e) && e > s + 0.04) {
+        segs.push({ start: s, end: e });
+      }
+    }
+  }
+  return segs;
+}
+
+function readSourceTimedWordsFromWorkDir(workDir?: string): TimedWord[] {
+  if (!workDir || !fs.existsSync(workDir)) return [];
+  const candidates = [
+    path.join(workDir, "work", "words.json"),
+    path.join(workDir, "words.json"),
+    path.join(workDir, "work", "raw_tx.json"),
+    path.join(workDir, "raw_tx.json"),
+  ];
+
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    try {
+      const data = JSON.parse(fs.readFileSync(file, "utf-8")) as {
+        words?: { w?: string; text?: string; src?: number; start?: number; end?: number }[];
+        transcription?: {
+          offsets?: { from?: number; to?: number };
+          text?: string;
+        }[];
+      };
+
+      if (Array.isArray(data.words) && data.words.length > 0) {
+        const out: TimedWord[] = [];
+        for (let i = 0; i < data.words.length; i++) {
+          const item = data.words[i];
+          const text = (item.w || item.text || "").trim();
+          const start = Number(item.src ?? item.start);
+          if (!text || !Number.isFinite(start)) continue;
+          const nextStart =
+            i + 1 < data.words.length
+              ? Number(data.words[i + 1].src ?? data.words[i + 1].start)
+              : NaN;
+          const explicitEnd = Number(item.end);
+          const end = Number.isFinite(explicitEnd) && explicitEnd > start
+            ? explicitEnd
+            : Number.isFinite(nextStart) && nextStart > start && nextStart - start < 1.2
+            ? Math.max(start + 0.06, nextStart - 0.01)
+            : start + 0.28;
+          out.push({ text, start, end });
+        }
+        if (out.length > 0) return out;
+      }
+
+      if (Array.isArray(data.transcription) && data.transcription.length > 0) {
+        const out: TimedWord[] = [];
+        for (const seg of data.transcription) {
+          const text = (seg.text || "").trim();
+          const fromMs = Number(seg.offsets?.from);
+          const toMs = Number(seg.offsets?.to);
+          if (!text || !Number.isFinite(fromMs) || !Number.isFinite(toMs)) continue;
+          const fromSec = fromMs / 1000;
+          const toSec = Math.max(fromSec + 0.05, toMs / 1000);
+          const tokens = text.split(/\s+/).filter(Boolean);
+          const step = (toSec - fromSec) / Math.max(1, tokens.length);
+          tokens.forEach((tok, idx) => {
+            out.push({
+              text: tok,
+              start: Number((fromSec + idx * step).toFixed(3)),
+              end: Number((fromSec + (idx + 1) * step).toFixed(3)),
+            });
+          });
+        }
+        if (out.length > 0) return out;
+      }
+    } catch {}
+  }
+
+  return [];
+}
+
+interface DiscoveredCutterTimeline {
+  rawVideoPath?: string;
+  segments: SpeechSegment[];
+  overlays: OverlayLayer[];
+  music: MusicLayer[];
+  words: TimedWord[];
+}
+
+async function discoverCutterTimeline(params: {
+  workDir?: string;
+  footagePaths: string[];
+  fallbackDurationSec: number;
+}): Promise<DiscoveredCutterTimeline> {
+  const { workDir, footagePaths, fallbackDurationSec } = params;
+  const result: DiscoveredCutterTimeline = {
+    segments: [],
+    overlays: [],
+    music: [],
+    words: readSourceTimedWordsFromWorkDir(workDir),
+  };
+
+  if (!workDir || !fs.existsSync(workDir)) return result;
+
+  // 1. Explicit edit_manifest.json written by Cutter (preferred when present)
+  const manifestCandidates = [
+    path.join(workDir, "work", "edit_manifest.json"),
+    path.join(workDir, "edit_manifest.json"),
+  ];
+  for (const mf of manifestCandidates) {
+    if (!fs.existsSync(mf)) continue;
+    try {
+      const m = JSON.parse(fs.readFileSync(mf, "utf-8")) as {
+        rawVideoPath?: string;
+        segments?: unknown;
+        overlays?: {
+          path?: string;
+          label?: string;
+          startSec?: number;
+          durationSec?: number;
+        }[];
+        music?: {
+          path?: string;
+          label?: string;
+          startSec?: number;
+          durationSec?: number;
+          gainDb?: number;
+          fadeIn?: number;
+          fadeOut?: number;
+        }[];
+      };
+
+      if (m.rawVideoPath && fs.existsSync(m.rawVideoPath)) {
+        result.rawVideoPath = path.resolve(m.rawVideoPath);
+      }
+      result.segments = parseSegmentsRaw(m.segments);
+
+      for (const ov of m.overlays || []) {
+        if (!ov.path || !fs.existsSync(ov.path)) continue;
+        try {
+          const meta = await probeVideo(ov.path);
+          result.overlays.push({
+            filePath: path.resolve(ov.path),
+            label: ov.label || path.parse(ov.path).name,
+            startSec: Math.max(0, Number(ov.startSec || 0)),
+            durationSec: Number(ov.durationSec || meta.duration || fallbackDurationSec),
+            meta,
+          });
+        } catch {}
+      }
+
+      for (const mu of m.music || []) {
+        if (!mu.path || !fs.existsSync(mu.path)) continue;
+        try {
+          const meta = await probeVideo(mu.path);
+          result.music.push({
+            filePath: path.resolve(mu.path),
+            label: mu.label || path.basename(mu.path),
+            startSec: Math.max(0, Number(mu.startSec || 0)),
+            durationSec: Number(mu.durationSec || meta.duration || fallbackDurationSec),
+            gainDb: Number.isFinite(mu.gainDb) ? Number(mu.gainDb) : -16,
+            fadeIn: Number.isFinite(mu.fadeIn) ? Number(mu.fadeIn) : 0.6,
+            fadeOut: Number.isFinite(mu.fadeOut) ? Number(mu.fadeOut) : 1.5,
+          });
+        } catch {}
+      }
+      if (result.segments.length > 0 || result.overlays.length > 0) {
+        return result;
+      }
+    } catch {}
+  }
+
+  // 2. Auto-discover Cutter's cut segments from segs.json / words.json / cut.fc
+  const segCandidates = [
+    path.join(workDir, "work", "segs.json"),
+    path.join(workDir, "segs.json"),
+    path.join(workDir, "work", "words.json"),
+    path.join(workDir, "words.json"),
+  ];
+  for (const sf of segCandidates) {
+    if (!fs.existsSync(sf)) continue;
+    try {
+      const parsed = JSON.parse(fs.readFileSync(sf, "utf-8")) as
+        | unknown[]
+        | { segs?: unknown[]; segments?: unknown[] };
+      const rawList = Array.isArray(parsed)
+        ? parsed
+        : parsed.segs || parsed.segments;
+      const segs = parseSegmentsRaw(rawList);
+      if (segs.length > 0) {
+        result.segments = segs;
+        break;
+      }
+    } catch {}
+  }
+
+  if (result.segments.length === 0) {
+    const fcPath = path.join(workDir, "work", "cut.fc");
+    if (fs.existsSync(fcPath)) {
+      try {
+        const fc = fs.readFileSync(fcPath, "utf-8");
+        const matches = Array.from(fc.matchAll(/\[0:v\]trim=([0-9.]+):([0-9.]+)/g));
+        for (const m of matches) {
+          const s = Number(m[1]);
+          const e = Number(m[2]);
+          if (Number.isFinite(s) && Number.isFinite(e) && e > s + 0.04) {
+            result.segments.push({ start: s, end: e });
+          }
+        }
+      } catch {}
+    }
+  }
+
+  // Match raw source footage when segments exist
+  if (result.segments.length > 0) {
+    const maxSegEnd = Math.max(...result.segments.map((s) => s.end));
+    for (const fp of footagePaths) {
+      if (!fp || !fs.existsSync(fp)) continue;
+      const resolved = path.resolve(fp);
+      let stat: fs.Stats;
+      try {
+        stat = fs.statSync(resolved);
+      } catch {
+        continue;
+      }
+      if (!stat.isFile()) continue;
+      try {
+        const meta = await probeVideo(resolved);
+        if (meta.width > 0 && meta.duration >= maxSegEnd - 1.5) {
+          result.rawVideoPath = resolved;
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  // 3. Auto-discover Cutter's transparent overlay movie (overlay.mov)
+  const overlayCandidates = [
+    path.join(workDir, "work", "overlay.mov"),
+    path.join(workDir, "overlay.mov"),
+  ];
+  for (const ovPath of overlayCandidates) {
+    if (!fs.existsSync(ovPath)) continue;
+    try {
+      const meta = await probeVideo(ovPath);
+      if (meta.width > 0 && meta.duration > 0.1) {
+        result.overlays.push({
+          filePath: path.resolve(ovPath),
+          label: "Motion Graphics & Captions",
+          startSec: 0,
+          durationSec: meta.duration,
+          meta,
+        });
+        break;
+      }
+    } catch {}
+  }
+
+  // 4. Auto-discover background music track (prefer AVFoundation-native .mp3/.m4a/.wav)
+  const musicDirs = [
+    path.join(workDir, "work", "dl"),
+    path.join(workDir, "dl"),
+    path.join(workDir, "work", "music"),
+  ];
+  const nativeAudioExts = [".mp3", ".m4a", ".wav", ".aac"];
+  for (const dir of musicDirs) {
+    if (!fs.existsSync(dir)) continue;
+    try {
+      const entries = fs
+        .readdirSync(dir)
+        .filter((f) => !f.startsWith("."))
+        .sort((a, b) => {
+          const ia = nativeAudioExts.indexOf(path.extname(a).toLowerCase());
+          const ib = nativeAudioExts.indexOf(path.extname(b).toLowerCase());
+          return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
+        });
+      for (const name of entries) {
+        const ext = path.extname(name).toLowerCase();
+        if (!nativeAudioExts.includes(ext)) continue;
+        const full = path.join(dir, name);
+        try {
+          const meta = await probeVideo(full);
+          if (meta.duration > 1) {
+            result.music.push({
+              filePath: path.resolve(full),
+              label: name,
+              startSec: 0,
+              durationSec: meta.duration,
+              gainDb: -16,
+              fadeIn: 0.6,
+              fadeOut: 1.5,
+            });
+            break;
+          }
+        } catch {}
+      }
+      if (result.music.length > 0) break;
+    } catch {}
+  }
+
+  return result;
 }
 
 async function quickWhisperSnippet(videoPath: string): Promise<string> {
@@ -570,8 +912,8 @@ export async function deriveSmartProjectTitle(params: {
   };
 }
 
-function expandMediaPaths(rawPaths: string[], excludeResolved: string): string[] {
-  const seen = new Set<string>([excludeResolved]);
+function expandMediaPaths(rawPaths: string[], excludeResolved: Set<string>): string[] {
+  const seen = new Set<string>(excludeResolved);
   const results: string[] = [];
 
   for (const raw of rawPaths) {
@@ -616,8 +958,10 @@ function buildPremiereXml(params: {
   primary: ExportClipInfo;
   extraClips: ExportClipInfo[];
   segments: SpeechSegment[];
+  overlays: OverlayLayer[];
+  music: MusicLayer[];
 }): string {
-  const { title, primary, extraClips, segments } = params;
+  const { title, primary, extraClips, segments, overlays, music } = params;
   const spec = resolveFrameRateSpec(primary.meta.fps);
   const ntscTag = spec.ntsc ? "TRUE" : "FALSE";
   const totalSourceFrames = Math.max(
@@ -713,6 +1057,89 @@ function buildPremiereXml(params: {
         </clipitem>`);
     }
   });
+
+  // V2 overlay track (motion graphics / captions)
+  const overlayTrackXml =
+    overlays.length > 0
+      ? `
+            <track>${overlays
+              .map((ov, idx) => {
+                const startF = Math.max(0, Math.round(ov.startSec * spec.nominalFps));
+                const durF = Math.min(
+                  Math.max(1, timelineCursor - startF),
+                  Math.max(1, Math.round(ov.durationSec * spec.nominalFps))
+                );
+                const ovUrl = toPosixFileUrl(ov.filePath, true);
+                return `
+              <clipitem id="clipitem-v2-${idx + 1}">
+                <name>${escapeXml(ov.label)}</name>
+                <enabled>TRUE</enabled>
+                <duration>${durF}</duration>
+                <rate><timebase>${spec.timebase}</timebase><ntsc>${ntscTag}</ntsc></rate>
+                <start>${startF}</start>
+                <end>${startF + durF}</end>
+                <in>0</in>
+                <out>${durF}</out>
+                <file id="file-overlay-${idx + 1}">
+                  <name>${escapeXml(path.basename(ov.filePath))}</name>
+                  <pathurl>${escapeXml(ovUrl)}</pathurl>
+                  <rate><timebase>${spec.timebase}</timebase><ntsc>${ntscTag}</ntsc></rate>
+                  <duration>${durF}</duration>
+                  <media>
+                    <video>
+                      <samplecharacteristics>
+                        <width>${ov.meta.width || primary.meta.width}</width>
+                        <height>${ov.meta.height || primary.meta.height}</height>
+                      </samplecharacteristics>
+                    </video>
+                  </media>
+                </file>
+              </clipitem>`;
+              })
+              .join("")}
+            </track>`
+      : "";
+
+  // A2 background music track
+  const musicTrackXml =
+    music.length > 0
+      ? `
+            <track>${music
+              .map((mu, idx) => {
+                const startF = Math.max(0, Math.round(mu.startSec * spec.nominalFps));
+                const durF = Math.min(
+                  Math.max(1, timelineCursor - startF),
+                  Math.max(1, Math.round(mu.durationSec * spec.nominalFps))
+                );
+                const muUrl = toPosixFileUrl(mu.filePath, true);
+                return `
+              <clipitem id="clipitem-a2-${idx + 1}">
+                <name>${escapeXml(mu.label)}</name>
+                <enabled>TRUE</enabled>
+                <duration>${durF}</duration>
+                <rate><timebase>${spec.timebase}</timebase><ntsc>${ntscTag}</ntsc></rate>
+                <start>${startF}</start>
+                <end>${startF + durF}</end>
+                <in>0</in>
+                <out>${durF}</out>
+                <file id="file-music-${idx + 1}">
+                  <name>${escapeXml(path.basename(mu.filePath))}</name>
+                  <pathurl>${escapeXml(muUrl)}</pathurl>
+                  <rate><timebase>${spec.timebase}</timebase><ntsc>${ntscTag}</ntsc></rate>
+                  <duration>${durF}</duration>
+                  <media>
+                    <audio>
+                      <samplecharacteristics><depth>16</depth><samplerate>48000</samplerate></samplecharacteristics>
+                      <channelcount>2</channelcount>
+                    </audio>
+                  </media>
+                </file>
+                <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>
+              </clipitem>`;
+              })
+              .join("")}
+            </track>`
+      : "";
 
   const extraBinItems = extraClips
     .map((clip, idx) => {
@@ -831,10 +1258,10 @@ function buildPremiereXml(params: {
               </samplecharacteristics>
             </format>
             <track>${videoClipItems.join("")}
-            </track>
+            </track>${overlayTrackXml}
           </video>
           ${
-            primary.meta.hasAudio
+            primary.meta.hasAudio || music.length > 0
               ? `<audio>
             <numOutputChannels>2</numOutputChannels>
             <format>
@@ -843,8 +1270,12 @@ function buildPremiereXml(params: {
                 <samplerate>48000</samplerate>
               </samplecharacteristics>
             </format>
-            <track>${audioClipItems.join("")}
-            </track>
+            ${
+              primary.meta.hasAudio
+                ? `<track>${audioClipItems.join("")}
+            </track>`
+                : ""
+            }${musicTrackXml}
           </audio>`
               : ""
           }
@@ -861,8 +1292,10 @@ function buildDaVinciFcpxml(params: {
   primary: ExportClipInfo;
   extraClips: ExportClipInfo[];
   segments: SpeechSegment[];
+  overlays: OverlayLayer[];
+  music: MusicLayer[];
 }): string {
-  const { title, primary, extraClips, segments } = params;
+  const { title, primary, extraClips, segments, overlays, music } = params;
   const spec = resolveFrameRateSpec(primary.meta.fps);
   const frameDurationStr = `${spec.frameDurNum}/${spec.frameDurDen}s`;
   const totalSourceFrames = Math.max(
@@ -881,34 +1314,115 @@ function buildDaVinciFcpxml(params: {
       ? segments
       : [{ start: 0, end: Math.max(0.1, primary.meta.duration) }];
 
-  let timelineCursorFrames = 0;
-  const spineClips: string[] = [];
+  let nextResourceId = 3;
+  const extraAssets: string[] = [];
 
-  activeSegments.forEach((seg) => {
+  // Register overlay assets
+  const overlayRefs = overlays.map((ov) => {
+    const refId = `r${nextResourceId++}`;
+    const ovFrames = Math.max(1, Math.round(ov.durationSec * spec.nominalFps));
+    const ovDur = framesToFcpxmlTime(ovFrames, spec);
+    const ovUrl = toPosixFileUrl(ov.filePath, false);
+    extraAssets.push(
+      `    <asset id="${refId}" name="${escapeXml(
+        ov.label
+      )}" start="0s" duration="${ovDur}" hasVideo="1" format="r1" hasAudio="0">\n      <media-rep kind="original-media" src="${escapeXml(
+        ovUrl
+      )}"/>\n    </asset>`
+    );
+    return { refId, ov, ovFrames };
+  });
+
+  // Register music assets
+  const musicRefs = music.map((mu) => {
+    const refId = `r${nextResourceId++}`;
+    const muFrames = Math.max(1, Math.round(mu.durationSec * spec.nominalFps));
+    const muDur = framesToFcpxmlTime(muFrames, spec);
+    const muUrl = toPosixFileUrl(mu.filePath, false);
+    extraAssets.push(
+      `    <asset id="${refId}" name="${escapeXml(
+        mu.label
+      )}" start="0s" duration="${muDur}" hasVideo="0" hasAudio="1" audioSources="1" audioChannels="2" audioRate="48000">\n      <media-rep kind="original-media" src="${escapeXml(
+        muUrl
+      )}"/>\n    </asset>`
+    );
+    return { refId, mu, muFrames };
+  });
+
+  // Calculate total timeline frames first
+  const segFrameList = activeSegments.map((seg) => {
     const inFrame = Math.max(0, Math.round(seg.start * spec.nominalFps));
     const outFrame = Math.min(
       totalSourceFrames,
       Math.max(inFrame + 1, Math.round(seg.end * spec.nominalFps))
     );
-    const segFrames = Math.max(1, outFrame - inFrame);
+    return { inFrame, segFrames: Math.max(1, outFrame - inFrame) };
+  });
+  const totalTimelineFrames = segFrameList.reduce((acc, s) => acc + s.segFrames, 0);
+
+  let timelineCursorFrames = 0;
+  const spineClips: string[] = [];
+
+  segFrameList.forEach(({ inFrame, segFrames }, idx) => {
     const offsetStr = framesToFcpxmlTime(timelineCursorFrames, spec);
     const startStr = framesToFcpxmlTime(inFrame, spec);
     const durStr = framesToFcpxmlTime(segFrames, spec);
     timelineCursorFrames += segFrames;
 
-    spineClips.push(
-      `            <asset-clip ref="r2" offset="${offsetStr}" name="${escapeXml(
-        primary.name
-      )}" start="${startStr}" duration="${durStr}" format="r1" tcFormat="NDF"/>`
-    );
+    // Attach connected overlay (lane=1) and music (lane=-1) to the first spine clip
+    if (idx === 0 && (overlayRefs.length > 0 || musicRefs.length > 0)) {
+      const connected: string[] = [];
+      for (const { refId, ov, ovFrames } of overlayRefs) {
+        const clampedFrames = Math.min(totalTimelineFrames, ovFrames);
+        const ovOffset = framesToFcpxmlTime(
+          inFrame + Math.round(ov.startSec * spec.nominalFps),
+          spec
+        );
+        connected.push(
+          `              <asset-clip ref="${refId}" lane="1" offset="${ovOffset}" name="${escapeXml(
+            ov.label
+          )}" start="0s" duration="${framesToFcpxmlTime(
+            clampedFrames,
+            spec
+          )}" format="r1" tcFormat="NDF"/>`
+        );
+      }
+      for (const { refId, mu, muFrames } of musicRefs) {
+        const clampedFrames = Math.min(totalTimelineFrames, muFrames);
+        const muOffset = framesToFcpxmlTime(
+          inFrame + Math.round(mu.startSec * spec.nominalFps),
+          spec
+        );
+        connected.push(
+          `              <asset-clip ref="${refId}" lane="-1" offset="${muOffset}" name="${escapeXml(
+            mu.label
+          )}" start="0s" duration="${framesToFcpxmlTime(
+            clampedFrames,
+            spec
+          )}" tcFormat="NDF"/>`
+        );
+      }
+      spineClips.push(
+        `            <asset-clip ref="r2" offset="${offsetStr}" name="${escapeXml(
+          primary.name
+        )}" start="${startStr}" duration="${durStr}" format="r1" tcFormat="NDF">\n${connected.join(
+          "\n"
+        )}\n            </asset-clip>`
+      );
+    } else {
+      spineClips.push(
+        `            <asset-clip ref="r2" offset="${offsetStr}" name="${escapeXml(
+          primary.name
+        )}" start="${startStr}" duration="${durStr}" format="r1" tcFormat="NDF"/>`
+      );
+    }
   });
 
   const seqDurationStr = framesToFcpxmlTime(timelineCursorFrames, spec);
 
-  const extraAssets: string[] = [];
   const extraEventClips: string[] = [];
-  extraClips.forEach((clip, idx) => {
-    const assetId = `r${idx + 3}`;
+  extraClips.forEach((clip) => {
+    const assetId = `r${nextResourceId++}`;
     const cSpec = resolveFrameRateSpec(clip.meta.fps);
     const cFrames = Math.max(
       1,
@@ -986,13 +1500,20 @@ function makeBangOnAssetId(filePath: string, index: number): string {
   return `${stem || `clip_${index}`}_${hash}`;
 }
 
-function buildBangOnEditorProjectJson(params: {
+function buildBangOnEditorProject(params: {
   title: string;
   primary: ExportClipInfo;
   extraClips: ExportClipInfo[];
   segments: SpeechSegment[];
-}): string {
-  const { title, primary, extraClips, segments } = params;
+  overlays: OverlayLayer[];
+  music: MusicLayer[];
+  words: TimedWord[];
+}): {
+  projectJson: string;
+  primaryAssetId: string;
+  analysisJson?: string;
+} {
+  const { title, primary, extraClips, segments, overlays, music, words } = params;
   // Swift ISO8601DateFormatter expects UTC without fractional seconds
   const nowIso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 
@@ -1033,21 +1554,139 @@ function buildBangOnEditorProjectJson(params: {
     };
   });
 
+  const totalCutDuration = clips.reduce((acc, c) => acc + (c.srcOut - c.srcIn), 0);
+  const firstAnchorSource = clips[0]?.srcIn ?? 0;
+
+  // Compute removed gaps between cuts so Bang On Editor's Cuts tab lets the editor restore them
+  const removed: {
+    assetId: string;
+    id: string;
+    note: string;
+    reason: string;
+    restored: boolean;
+    span: { start: number; end: number };
+  }[] = [];
+
+  if (clips.length > 1) {
+    if (clips[0].srcIn > 0.15) {
+      removed.push({
+        assetId: primaryAssetId,
+        id: crypto.randomUUID().toUpperCase(),
+        note: "Trimmed intro",
+        reason: "lead",
+        restored: false,
+        span: { start: 0, end: clips[0].srcIn },
+      });
+    }
+    for (let i = 0; i < clips.length - 1; i++) {
+      const gapStart = clips[i].srcOut;
+      const gapEnd = clips[i + 1].srcIn;
+      if (gapEnd - gapStart >= 0.08) {
+        removed.push({
+          assetId: primaryAssetId,
+          id: crypto.randomUUID().toUpperCase(),
+          note: gapEnd - gapStart > 3 ? "Trimmed take / section" : "Trimmed pause",
+          reason: gapEnd - gapStart > 3 ? "repeatedTake" : "silence",
+          restored: false,
+          span: { start: gapStart, end: gapEnd },
+        });
+      }
+    }
+  }
+
+  // Separate editable purple Graphics track (G) for ProRes 4444 alpha overlays
+  const graphics = overlays.map((ov) => ({
+    anchorAsset: primaryAssetId,
+    anchorSource: firstAnchorSource,
+    brief: `Motion graphics layer (${ov.label})`,
+    captions: false,
+    duration: Math.min(totalCutDuration, Math.max(0.1, ov.durationSec)),
+    id: `g${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`,
+    label: ov.label,
+    movie: path.resolve(ov.filePath),
+    revisions: [],
+    status: "ready",
+    version: 1,
+  }));
+
+  // Separate editable A2 Music track
+  const soundFiles = music.map((mu) => ({
+    duration: Math.max(0.1, mu.durationSec),
+    path: path.resolve(mu.filePath),
+  }));
+
+  const sounds = music.map((mu) => ({
+    anchorAsset: primaryAssetId,
+    anchorSource: firstAnchorSource,
+    duckDb: 4,
+    duration: Math.min(totalCutDuration, Math.max(0.1, mu.durationSec)),
+    fadeIn: mu.fadeIn,
+    fadeOut: mu.fadeOut,
+    gainDb: mu.gainDb,
+    id: `s${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`,
+    kind: "music",
+    path: path.resolve(mu.filePath),
+    srcIn: 0,
+  }));
+
   const projectObj = {
     aspectRatio: "source",
     clips,
     createdAt: nowIso,
+    graphics,
     media,
     name: title || "Studio Edit",
     notes: [],
     order: media.map((m) => m.id),
     pacing: "tight",
-    removed: [],
+    removed,
+    soundFiles,
+    sounds,
     updatedAt: nowIso,
     version: 2,
   };
 
-  return JSON.stringify(projectObj, null, 2) + "\n";
+  let analysisJson: string | undefined;
+  if (words.length > 0) {
+    const hop = 0.05;
+    const sampleCount = Math.max(
+      1,
+      Math.ceil(Math.max(0.1, primary.meta.duration) / hop)
+    );
+    const envelope = new Array<number>(sampleCount).fill(-52);
+    for (const seg of activeSegments) {
+      const a = Math.max(0, Math.floor(seg.start / hop));
+      const b = Math.min(sampleCount - 1, Math.ceil(seg.end / hop));
+      for (let i = a; i <= b; i++) {
+        envelope[i] = -18;
+      }
+    }
+    analysisJson = JSON.stringify(
+      {
+        assetId: primaryAssetId,
+        envelope,
+        hop,
+        noiseFloorDb: -55,
+        speech: activeSegments.map((s) => ({ start: s.start, end: s.end })),
+        speechLevelDb: -16,
+        thresholdDb: -38,
+        transcribed: true,
+        words: words.map((w) => ({
+          end: w.end,
+          start: w.start,
+          text: w.text,
+        })),
+      },
+      null,
+      2
+    );
+  }
+
+  return {
+    projectJson: JSON.stringify(projectObj, null, 2) + "\n",
+    primaryAssetId,
+    analysisJson,
+  };
 }
 
 export async function exportVideoProject(params: {
@@ -1064,21 +1703,46 @@ export async function exportVideoProject(params: {
 }): Promise<ProjectExportResult> {
   ensureMediaDirs();
 
-  const resolvedPrimary = path.resolve(params.primaryVideoPath);
-  if (!fs.existsSync(resolvedPrimary)) {
-    throw new Error(`Video file not found: ${resolvedPrimary}`);
+  const resolvedFallbackVideo = path.resolve(params.primaryVideoPath);
+  if (!fs.existsSync(resolvedFallbackVideo)) {
+    throw new Error(`Video file not found: ${resolvedFallbackVideo}`);
   }
 
-  const primaryMeta = await probeVideo(resolvedPrimary);
+  const fallbackMeta = await probeVideo(resolvedFallbackVideo);
+
+  // Discover editable multi-track layers from Cutter's workDir (raw video + cuts + overlays + music + word timestamps)
+  const discovered = await discoverCutterTimeline({
+    workDir: params.workDir,
+    footagePaths: params.extraFootagePaths || [],
+    fallbackDurationSec: fallbackMeta.duration,
+  });
+
+  // Prefer clean raw footage + individual cut segments when available!
+  const useEditableRaw =
+    Boolean(discovered.rawVideoPath) && discovered.segments.length > 0;
+  const effectivePrimaryPath = useEditableRaw
+    ? discovered.rawVideoPath!
+    : resolvedFallbackVideo;
+  const effectivePrimaryMeta = useEditableRaw
+    ? await probeVideo(effectivePrimaryPath)
+    : fallbackMeta;
+
   const primary: ExportClipInfo = {
-    filePath: resolvedPrimary,
-    name: path.basename(resolvedPrimary),
-    meta: primaryMeta,
+    filePath: effectivePrimaryPath,
+    name: path.basename(effectivePrimaryPath),
+    meta: effectivePrimaryMeta,
   };
 
+  const segments =
+    params.segments && params.segments.length > 0
+      ? params.segments
+      : useEditableRaw
+      ? discovered.segments
+      : [];
+
   const smart = await deriveSmartProjectTitle({
-    primaryVideoPath: resolvedPrimary,
-    hasAudio: primaryMeta.hasAudio,
+    primaryVideoPath: resolvedFallbackVideo,
+    hasAudio: fallbackMeta.hasAudio,
     existingTranscript: params.existingTranscript,
     srtPath: params.srtPath,
     workDir: params.workDir,
@@ -1089,9 +1753,13 @@ export async function exportVideoProject(params: {
 
   const projectTitle = smart.title;
 
+  const excludeSet = new Set<string>([effectivePrimaryPath]);
+  for (const ov of discovered.overlays) excludeSet.add(ov.filePath);
+  for (const mu of discovered.music) excludeSet.add(mu.filePath);
+
   const extraPaths = expandMediaPaths(
     params.extraFootagePaths || [],
-    resolvedPrimary
+    excludeSet
   );
   const extraClips: ExportClipInfo[] = [];
   for (const ep of extraPaths) {
@@ -1107,8 +1775,8 @@ export async function exportVideoProject(params: {
     }
   }
 
-  const segments = params.segments || [];
   const slug = slugifyTitle(projectTitle);
+  const cutCount = Math.max(1, segments.length);
 
   if (params.format === "premiere") {
     const content = buildPremiereXml({
@@ -1116,6 +1784,8 @@ export async function exportVideoProject(params: {
       primary,
       extraClips,
       segments,
+      overlays: discovered.overlays,
+      music: discovered.music,
     });
     const filename = `${slug}-premiere.xml`;
     const outPath = path.join(EXPORTS_DIR, filename);
@@ -1130,10 +1800,13 @@ export async function exportVideoProject(params: {
         outPath
       )}&download=1&filename=${encodeURIComponent(filename)}`,
       clipCount: 1 + extraClips.length,
-      width: primaryMeta.width,
-      height: primaryMeta.height,
-      fps: primaryMeta.fps,
-      durationSec: primaryMeta.duration,
+      cutCount,
+      hasOverlayTrack: discovered.overlays.length > 0,
+      hasMusicTrack: discovered.music.length > 0,
+      width: effectivePrimaryMeta.width,
+      height: effectivePrimaryMeta.height,
+      fps: effectivePrimaryMeta.fps,
+      durationSec: effectivePrimaryMeta.duration,
       transcriptUsed: smart.transcript,
     };
   }
@@ -1144,6 +1817,8 @@ export async function exportVideoProject(params: {
       primary,
       extraClips,
       segments,
+      overlays: discovered.overlays,
+      music: discovered.music,
     });
     const filename = `${slug}-davinci.fcpxml`;
     const outPath = path.join(EXPORTS_DIR, filename);
@@ -1158,27 +1833,43 @@ export async function exportVideoProject(params: {
         outPath
       )}&download=1&filename=${encodeURIComponent(filename)}`,
       clipCount: 1 + extraClips.length,
-      width: primaryMeta.width,
-      height: primaryMeta.height,
-      fps: primaryMeta.fps,
-      durationSec: primaryMeta.duration,
+      cutCount,
+      hasOverlayTrack: discovered.overlays.length > 0,
+      hasMusicTrack: discovered.music.length > 0,
+      width: effectivePrimaryMeta.width,
+      height: effectivePrimaryMeta.height,
+      fps: effectivePrimaryMeta.fps,
+      durationSec: effectivePrimaryMeta.duration,
       transcriptUsed: smart.transcript,
     };
   }
 
-  // Native Bang On Editor project folder containing project.json
+  // Native Bang On Editor project folder containing project.json + cache/<assetId>/analysis.json
   const projectDir = path.join(EXPORTS_DIR, `${slug}-bangon-editor`);
   if (!fs.existsSync(projectDir)) {
     fs.mkdirSync(projectDir, { recursive: true });
   }
   const outPath = path.join(projectDir, "project.json");
-  const content = buildBangOnEditorProjectJson({
+  const built = buildBangOnEditorProject({
     title: projectTitle,
     primary,
     extraClips,
     segments,
+    overlays: discovered.overlays,
+    music: discovered.music,
+    words: discovered.words,
   });
-  fs.writeFileSync(outPath, content, "utf-8");
+  fs.writeFileSync(outPath, built.projectJson, "utf-8");
+
+  if (built.analysisJson) {
+    const cacheDir = path.join(projectDir, "cache", built.primaryAssetId);
+    fs.mkdirSync(cacheDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(cacheDir, "analysis.json"),
+      built.analysisJson,
+      "utf-8"
+    );
+  }
 
   const downloadFilename = `${slug}-bangon-editor.json`;
 
@@ -1192,10 +1883,13 @@ export async function exportVideoProject(params: {
       outPath
     )}&download=1&filename=${encodeURIComponent(downloadFilename)}`,
     clipCount: 1 + extraClips.length,
-    width: primaryMeta.width,
-    height: primaryMeta.height,
-    fps: primaryMeta.fps,
-    durationSec: primaryMeta.duration,
+    cutCount,
+    hasOverlayTrack: discovered.overlays.length > 0,
+    hasMusicTrack: discovered.music.length > 0,
+    width: effectivePrimaryMeta.width,
+    height: effectivePrimaryMeta.height,
+    fps: effectivePrimaryMeta.fps,
+    durationSec: effectivePrimaryMeta.duration,
     transcriptUsed: smart.transcript,
   };
 }

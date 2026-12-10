@@ -193,7 +193,8 @@ function buildAutonomousEditorPrompt(params: {
     `2. Transcription accuracy matters: use the highest-accuracy transcription tool/skill available (do NOT rely blindly on tiny Whisper models, especially with UK/London accents; double-check key phrases, contractions like "aren't talking" vs "can't talk", and proper nouns against the audio before locking captions).`,
     `3. Export the final playable H.264 MP4 video (with yuv420p + faststart + AAC audio) to this EXACT path:\n   ${params.outputFilePath}`,
     `4. Visually inspect rendered frames before finishing to verify zero text overlaps (including numbers/labels inside cards), high contrast over bright backgrounds, and zero clipped text or black frames.`,
-    `5. When done, reply with a concise 2–4 sentence summary of what you edited/created and confirm the final video path.`,
+    `5. For editable NLE export (Premiere Pro, DaVinci Resolve, Bang On Editor), ALSO write a compact JSON manifest at \`${params.workDir}/work/edit_manifest.json\` listing \`{"rawVideoPath": "...", "segments": [[startSec, endSec], ...], "overlays": [{"path": ".../overlay.mov", "label": "Motion Graphics & Captions", "startSec": 0, "durationSec": ...}], "music": [{"path": "...", "gainDb": -16, "fadeIn": 0.6, "fadeOut": 1.5}]}\` (keeping any transparent graphics overlay movie and music file on disk inside \`work/\`).`,
+    `6. When done, reply with a concise 2-4 sentence summary of what you edited/created and confirm the final video path.`,
   ].join("\n");
 }
 

@@ -78,8 +78,16 @@ export default function ProjectExportBar({
         return;
       }
 
+      const layerParts: string[] = [];
+      if (data.cutCount > 1) layerParts.push(`${data.cutCount} cuts`);
+      if (data.hasOverlayTrack) layerParts.push("graphics");
+      if (data.hasMusicTrack) layerParts.push("music");
+      const layerNote = layerParts.length ? ` (${layerParts.join(" + ")})` : "";
+
       if (openInApp && data.openedInApp) {
-        onToast(`Opened "${data.projectTitle || data.filename}" in Bang On Editor`);
+        onToast(
+          `Opened "${data.projectTitle || data.filename}" in Bang On Editor${layerNote}`
+        );
         return;
       }
 
@@ -93,7 +101,7 @@ export default function ProjectExportBar({
           : format === "davinci"
           ? "DaVinci Resolve"
           : "Bang On Editor";
-      onToast(`Exported ${targetLabel} project (${data.filename})`);
+      onToast(`Exported ${targetLabel} project (${data.filename})${layerNote}`);
     } catch {
       onToast("Could not export project file");
     } finally {
