@@ -104,7 +104,7 @@ function createSeedState(): DatabaseState {
 }
 
 function ensureDirs() {
-  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+  if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
   if (!fs.existsSync(BRAIN_DIR)) fs.mkdirSync(BRAIN_DIR, { recursive: true });
   if (!fs.existsSync(PERSONAS_DIR)) fs.mkdirSync(PERSONAS_DIR, { recursive: true });
   if (!fs.existsSync(SKILLS_DIR)) fs.mkdirSync(SKILLS_DIR, { recursive: true });
@@ -191,49 +191,105 @@ function normalizeDb(parsed: Partial<DatabaseState>): DatabaseState {
   };
 }
 
-function tryReadJsonDb(filePath: string): DatabaseState | null {
-  if (!fs.existsSync(filePath)) return null;
+export class DbRecoveryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "DbRecoveryError";
+  }
+}
+
+type ReadResult =
+  | { status: "missing" }
+  | { status: "ok"; db: DatabaseState }
+  | { status: "corrupt"; error: string };
+
+function readJsonDbFile(filePath: string): ReadResult {
+  let raw: string;
   try {
-    const raw = fs.readFileSync(filePath, "utf-8");
+    raw = fs.readFileSync(filePath, "utf-8");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return { status: "missing" };
+    return { status: "corrupt", error: (err as Error).message };
+  }
+  try {
     const parsed = JSON.parse(raw) as Partial<DatabaseState>;
-    if (!parsed || typeof parsed !== "object") return null;
-    return normalizeDb(parsed);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { status: "corrupt", error: "not a JSON object" };
+    }
+    return { status: "ok", db: normalizeDb(parsed) };
+  } catch (err) {
+    return { status: "corrupt", error: (err as Error).message };
+  }
+}
+
+function tryReadJsonDb(filePath: string): DatabaseState | null {
+  const r = readJsonDbFile(filePath);
+  return r.status === "ok" ? r.db : null;
+}
+
+const quarantined = new Map<string, string>();
+
+function quarantine(filePath: string): string | null {
+  let key = filePath;
+  try {
+    const st = fs.statSync(filePath);
+    key = `${filePath}:${st.mtimeMs}:${st.size}`;
+  } catch {}
+  const already = quarantined.get(key);
+  if (already) return already;
+  const dest = `${filePath}.corrupt.${Date.now()}.json`;
+  try {
+    fs.copyFileSync(filePath, dest, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(dest, 0o600);
+    quarantined.set(key, dest);
+    return dest;
   } catch {
     return null;
   }
 }
 
+function hasUserData(db: DatabaseState): boolean {
+  return Boolean(
+    db.settings.onboardingCompleted ||
+      db.cards.length ||
+      db.messages.length ||
+      db.leads.length ||
+      db.videoJobs.length
+  );
+}
+
 export function readDb(): DatabaseState {
   ensureDirs();
-  if (!fs.existsSync(DB_PATH)) {
-    // Auto-restore from permanent local backup if repo was re-cloned or moved
-    const restored =
+  const primary = readJsonDbFile(DB_PATH);
+  if (primary.status === "ok") return primary.db;
+
+  if (primary.status === "corrupt") {
+    // Keep the damaged file for manual recovery, then fall back to a backup.
+    const saved = quarantine(DB_PATH);
+    const recovered =
       tryReadJsonDb(BACKUP_DB_PATH) ?? tryReadJsonDb(LEGACY_BACKUP_DB_PATH);
-    if (restored) {
-      writeDb(restored, { skipBackup: true });
-      return restored;
+    if (recovered) {
+      writeDb(recovered, { skipBackup: true });
+      return recovered;
     }
-    const seed = createSeedState();
-    writeDb(seed, { skipBackup: true });
-    return seed;
+    // Never replace the user's data with seed state: stop with an explicit error.
+    throw new DbRecoveryError(
+      `data/db.json is unreadable (${primary.error}) and no valid backup was found. ` +
+        `A copy was kept${saved ? ` at ${path.basename(saved)}` : ""}. ` +
+        "Fix or restore data/db.json, or delete it to start fresh, then reload."
+    );
   }
 
-  const loaded = tryReadJsonDb(DB_PATH);
-  if (loaded) return loaded;
-
-  // Preserve corrupted DB file and recover from backup without wiping the backup
-  try {
-    fs.copyFileSync(DB_PATH, `${DB_PATH}.corrupt.${Date.now()}.json`);
-  } catch {}
-
-  const recovered =
+  // Missing: fresh clone, re-clone or moved folder. Restore from the backup if any.
+  const restored =
     tryReadJsonDb(BACKUP_DB_PATH) ?? tryReadJsonDb(LEGACY_BACKUP_DB_PATH);
-  if (recovered) {
-    writeDb(recovered, { skipBackup: true });
-    return recovered;
+  if (restored) {
+    writeDb(restored, { skipBackup: true });
+    return restored;
   }
-
-  return createSeedState();
+  const seed = createSeedState();
+  writeDb(seed, { skipBackup: true });
+  return seed;
 }
 
 export function writeDb(
@@ -249,16 +305,28 @@ export function writeDb(
 
   if (opts?.skipBackup) return;
 
-  // Keep a local backup outside the repo so re-cloning never wipes links/chats
+  // Keep a local backup outside the repo so re-cloning never wipes links/chats.
   try {
     if (!fs.existsSync(BACKUP_DIR)) {
       fs.mkdirSync(BACKUP_DIR, { recursive: true, mode: 0o700 });
+    }
+    const existing = readJsonDbFile(BACKUP_DB_PATH);
+    if (existing.status === "ok" && hasUserData(existing.db) && !hasUserData(state)) {
+      // Refuse to replace a backup holding real data with an empty state.
+      return;
+    }
+    if (existing.status === "corrupt") quarantine(BACKUP_DB_PATH);
+    if (existing.status === "ok") {
+      const prevTmp = `${BACKUP_DB_PATH}.${nonce}.prev.tmp`;
+      fs.copyFileSync(BACKUP_DB_PATH, prevTmp);
+      fs.chmodSync(prevTmp, 0o600);
+      fs.renameSync(prevTmp, path.join(BACKUP_DIR, "db.backup.prev.json"));
     }
     const backupTmp = `${BACKUP_DB_PATH}.${nonce}.tmp`;
     fs.writeFileSync(backupTmp, payload, { encoding: "utf-8", mode: 0o600 });
     fs.renameSync(backupTmp, BACKUP_DB_PATH);
   } catch {
-    // Non-fatal
+    // Non-fatal: the primary write already succeeded.
   }
 }
 

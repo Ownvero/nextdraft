@@ -4,6 +4,7 @@ import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { readDb } from "@/lib/store";
 import { MEDIA_ROOT } from "@/lib/video-engine";
+import { UnsafePathError, isInside, resolveSafeFile } from "@/lib/safe-paths";
 
 export const dynamic = "force-dynamic";
 
@@ -15,38 +16,41 @@ const ALLOWED_HOME_MEDIA_EXTS = new Set([
   ".mkv",
 ]);
 
-function isAllowedPath(targetPath: string): boolean {
-  const resolved = path.resolve(targetPath);
-  const mediaResolved = path.resolve(MEDIA_ROOT);
-  if (resolved.startsWith(mediaResolved + path.sep)) return true;
+function realOrNull(p: string | undefined): string | null {
+  if (!p) return null;
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    return null;
+  }
+}
 
-  // Allow streaming local video files picked by the user from their home folder (Desktop, Movies, Downloads, etc.)
-  const homeResolved = path.resolve(os.homedir());
+// `resolved` is already a validated real path (see resolveSafeFile).
+function isAllowedPath(resolved: string): boolean {
+  if (isInside(resolved, MEDIA_ROOT)) return true;
+
+  // Local video files the user picked from their home folder (Desktop, Movies, Downloads...).
   const ext = path.extname(resolved).toLowerCase();
-  if (
-    resolved.startsWith(homeResolved + path.sep) &&
-    ALLOWED_HOME_MEDIA_EXTS.has(ext)
-  ) {
+  if (isInside(resolved, os.homedir()) && ALLOWED_HOME_MEDIA_EXTS.has(ext)) {
     return true;
   }
 
-  // Also allow paths explicitly linked on a card or video job in the local DB
+  // Paths explicitly linked on a card or video job in the local DB.
   const db = readDb();
-  const allowedByCard = db.cards.some(
-    (c) =>
-      (c.footagePath && path.resolve(c.footagePath) === resolved) ||
-      (c.renderedVideoPath && path.resolve(c.renderedVideoPath) === resolved) ||
-      (c.srtPath && path.resolve(c.srtPath) === resolved) ||
-      (c.premiereXmlPath && path.resolve(c.premiereXmlPath) === resolved)
-  );
-  if (allowedByCard) return true;
-
-  return db.videoJobs.some(
-    (j) =>
-      (j.outputVideoPath && path.resolve(j.outputVideoPath) === resolved) ||
-      (j.referencePath && path.resolve(j.referencePath) === resolved) ||
-      j.footagePaths.some((p) => path.resolve(p) === resolved)
-  );
+  const linked = new Set<string>();
+  for (const c of db.cards) {
+    for (const p of [c.footagePath, c.renderedVideoPath, c.srtPath, c.premiereXmlPath]) {
+      const r = realOrNull(p);
+      if (r) linked.add(r);
+    }
+  }
+  for (const j of db.videoJobs) {
+    for (const p of [j.outputVideoPath, j.referencePath, ...j.footagePaths]) {
+      const r = realOrNull(p);
+      if (r) linked.add(r);
+    }
+  }
+  return linked.has(resolved);
 }
 
 function getContentType(filePath: string): string {
@@ -71,12 +75,15 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "path parameter required" }, { status: 400 });
   }
 
-  const resolved = path.resolve(rawPath);
+  let resolved: string;
+  try {
+    resolved = resolveSafeFile(rawPath, ["video", "audio", "image", "subtitle", "project"]);
+  } catch (err) {
+    const status = err instanceof UnsafePathError ? err.status : 400;
+    return NextResponse.json({ error: (err as Error).message }, { status });
+  }
   if (!isAllowedPath(resolved)) {
     return NextResponse.json({ error: "Access denied for path" }, { status: 403 });
-  }
-  if (!fs.existsSync(resolved)) {
-    return NextResponse.json({ error: "File not found" }, { status: 404 });
   }
 
   const stat = fs.statSync(resolved);
@@ -89,6 +96,9 @@ export async function GET(req: NextRequest) {
   if (range && !download) {
     const parts = range.replace(/bytes=/, "").split("-");
     const start = parseInt(parts[0], 10);
+    if (!Number.isFinite(start) || start < 0 || start >= fileSize) {
+      return new NextResponse(null, { status: 416, headers: { "Content-Range": `bytes */${fileSize}` } });
+    }
     const end = parts[1] ? parseInt(parts[1], 10) : Math.min(start + 4 * 1024 * 1024, fileSize - 1);
     const clampedEnd = Math.min(end, fileSize - 1);
     const chunkSize = clampedEnd - start + 1;
@@ -123,7 +133,7 @@ export async function GET(req: NextRequest) {
     "Accept-Ranges": "bytes",
   };
   if (download) {
-    headers["Content-Disposition"] = `attachment; filename="${fileName}"`;
+    headers["Content-Disposition"] = `attachment; filename="${fileName.replace(/"/g, "")}"`;
   }
   return new NextResponse(buffer, { status: 200, headers });
 }

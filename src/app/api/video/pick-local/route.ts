@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
+import path from "node:path";
 import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
     // Reveal a file or folder directly in Mac Finder (great for dragging into Premiere Pro!)
     if (body.action === "reveal") {
       const target = body.path?.trim();
-      if (!target || !fs.existsSync(target)) {
+      if (!target || !path.isAbsolute(target) || !fs.existsSync(target)) {
         return NextResponse.json({ error: "Path not found on Mac" }, { status: 404 });
       }
       await execFileAsync("open", ["-R", target], { timeout: 10_000 });
@@ -42,7 +43,7 @@ export async function POST(req: NextRequest) {
       (mode === "folder"
         ? "Select a footage folder"
         : "Select video file(s)")
-    ).replace(/"/g, "");
+    ).replace(/["\\]/g, "").slice(0, 120);
 
     let script = "";
     if (mode === "folder") {

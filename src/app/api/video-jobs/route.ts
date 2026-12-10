@@ -5,6 +5,7 @@ import {
   reviseAutonomousVideoJob,
   startAutonomousVideoJob,
 } from "@/lib/video-jobs";
+import { UnsafePathError, resolveSafeFile, resolveSafeFootage } from "@/lib/safe-paths";
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
       );
       const job = reviseAutonomousVideoJob(body.jobId, body.prompt.trim(), {
         referenceUrl: body.referenceUrl || urlMatch?.[0],
-        referencePath: body.referencePath,
+        referencePath: body.referencePath ? resolveSafeFile(body.referencePath, ["video"]) : undefined,
         postToChat: body.postToChat,
       });
       return NextResponse.json({ job });
@@ -61,10 +62,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    let footagePaths: string[] | undefined;
+    let referencePath: string | undefined;
+    try {
+      footagePaths = Array.isArray(body.footagePaths)
+        ? body.footagePaths.slice(0, 50).map((p: unknown) => resolveSafeFootage(p))
+        : undefined;
+      referencePath = body.referencePath ? resolveSafeFile(body.referencePath, ["video"]) : undefined;
+    } catch (err) {
+      if (err instanceof UnsafePathError) return NextResponse.json({ error: err.message }, { status: err.status });
+      throw err;
+    }
+
     const res = await startAutonomousVideoJob({
       prompt: body.prompt.trim(),
-      footagePaths: body.footagePaths,
-      referencePath: body.referencePath,
+      footagePaths,
+      referencePath,
       referenceUrl: body.referenceUrl,
       cardId: body.cardId,
       postToChat: body.postToChat ?? true,

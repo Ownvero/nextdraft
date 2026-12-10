@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readDb, writeDb } from "@/lib/store";
 import { detectSpeechSegments, probeVideo } from "@/lib/video-engine";
+import { UnsafePathError, resolveSafeFile } from "@/lib/safe-paths";
 
 export const dynamic = "force-dynamic";
 
@@ -14,9 +15,12 @@ export async function POST(req: NextRequest) {
       paddingSec?: number;
     };
 
-    const filePath = body.filePath?.trim();
-    if (!filePath) {
-      return NextResponse.json({ error: "filePath is required" }, { status: 400 });
+    let filePath: string;
+    try {
+      filePath = resolveSafeFile(body.filePath, ["video", "audio"]);
+    } catch (err) {
+      if (err instanceof UnsafePathError) return NextResponse.json({ error: err.message }, { status: err.status });
+      throw err;
     }
 
     const meta = await probeVideo(filePath);

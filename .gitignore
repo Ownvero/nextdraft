@@ -15,3 +15,6 @@ __pycache__/
 tsconfig.tsbuildinfo
 *.log
 .DS_Store
+data/.session-token
+data/*.corrupt.*.json
+data/*.tmp

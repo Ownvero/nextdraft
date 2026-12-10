@@ -90,9 +90,14 @@ export async function exchangeTikTokCode(
     return { ok: false, error: "TikTok Client Key or Client Secret is missing." };
   }
 
-  if (state && tt.oauthState && state !== tt.oauthState) {
-    return { ok: false, error: "OAuth state mismatch. Please try connecting again." };
+  // The state must match the one this studio issued, and is single-use.
+  const expectedState = tt.oauthState;
+  if (!state || !expectedState || state.length !== expectedState.length ||
+      !crypto.timingSafeEqual(Buffer.from(state), Buffer.from(expectedState))) {
+    return { ok: false, error: "OAuth state mismatch. Please try connecting again from Plugins." };
   }
+  tt.oauthState = undefined;
+  writeDb(db);
 
   const body = new URLSearchParams({
     client_key: tt.clientKey.trim(),

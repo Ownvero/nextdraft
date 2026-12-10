@@ -9,6 +9,7 @@ import {
 } from "@/lib/store";
 import { ensureProactiveWatcherStarted } from "@/lib/proactive-watcher";
 import { getActiveChats } from "@/lib/agents";
+import { redactSettings } from "@/lib/redact";
 
 export const dynamic = "force-dynamic";
 
@@ -28,7 +29,7 @@ export async function GET() {
     activeChats: getActiveChats(),
     todaySpendUsd: getTodaySpendUsd(db.costLogs),
     monthSpendUsd: getMonthSpendUsd(db.costLogs),
-    settings: db.settings,
+    settings: redactSettings(db.settings),
     brainFiles,
     skillFiles,
     personaFiles,

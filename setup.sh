@@ -15,7 +15,7 @@ echo "[ok] Node.js $(node -v)"
 # 2. Install npm packages
 echo ""
 echo "Installing dependencies..."
-npm install
+npm ci --ignore-scripts --no-audit --no-fund
 
 # 3. Seed local Brand Brain templates if empty
 mkdir -p data/brain

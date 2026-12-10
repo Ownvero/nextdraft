@@ -345,6 +345,10 @@ export default function CreatorDashboard() {
     upToDate: boolean;
     localSha?: string;
     remoteSha?: string;
+    remoteFullSha?: string;
+    commitCount?: number;
+    changedFiles?: string[];
+    compareUrl?: string;
     latestMessage?: string;
     repoUrl?: string;
     error?: string;
@@ -449,10 +453,22 @@ export default function CreatorDashboard() {
   };
 
   const handleInstallUpdate = async () => {
-    if (installingUpdate) return;
+    if (installingUpdate || !updateInfo?.remoteFullSha) return;
+    const files = updateInfo.changedFiles ?? [];
+    const summary =
+      `Install update ${updateInfo.remoteSha}` +
+      (updateInfo.latestMessage ? ` (${updateInfo.latestMessage})` : "") +
+      `?\n\n${updateInfo.commitCount ?? "?"} commit(s), ${files.length} file(s) changed` +
+      (files.length ? `:\n${files.slice(0, 15).join("\n")}${files.length > 15 ? "\n…" : ""}` : ".") +
+      (updateInfo.compareUrl ? `\n\nFull diff: ${updateInfo.compareUrl}` : "");
+    if (!window.confirm(summary)) return;
     setInstallingUpdate(true);
     try {
-      const res = await fetch("/api/update", { method: "POST" });
+      const res = await fetch("/api/update", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ expectedSha: updateInfo.remoteFullSha }),
+      });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Update failed");
       showToast(json.message || "Updated! Reload the app.");

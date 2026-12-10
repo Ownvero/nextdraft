@@ -4,12 +4,25 @@ import { readDb } from "@/lib/store";
 
 export const runtime = "nodejs";
 
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function renderStatusHtml(
   ok: boolean,
-  title: string,
-  detail: string,
-  studioName = "Creator Studio"
+  rawTitle: string,
+  rawDetail: string,
+  rawStudioName = "Creator Studio"
 ): NextResponse {
+  // Every value can contain provider- or URL-supplied text: escape it all.
+  const title = escapeHtml(rawTitle.slice(0, 200));
+  const detail = escapeHtml(rawDetail.slice(0, 500));
+  const studioName = escapeHtml(rawStudioName.slice(0, 80));
   const accent = ok ? "#16a34a" : "#dc2626";
   const badge = ok ? "Connected" : "Connection Failed";
   const html = `<!doctype html>
@@ -41,7 +54,13 @@ function renderStatusHtml(
 </html>`;
   return new NextResponse(html, {
     status: ok ? 200 : 400,
-    headers: { "Content-Type": "text/html; charset=utf-8" },
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      // Only the inline close-button handler and inline styles are allowed.
+      "Content-Security-Policy":
+        "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "Referrer-Policy": "no-referrer",
+    },
   });
 }
 

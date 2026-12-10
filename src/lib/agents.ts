@@ -1,3 +1,4 @@
+import path from "node:path";
 import { callLlm } from "./llm";
 import {
   makeId,
@@ -300,7 +301,7 @@ export async function runAgentTurn(
       liveDataContext = await fetchFreshYouTubeResearch(userPrompt);
       if (liveDataContext) {
         liveDataContext +=
-          `\n\n[OPTIONAL VISUAL INSPECTION TOOL]: If ${creatorName} asks to visually/audibly break down why a winning video worked, inspect AT MOST 1 top URL by running: python3 scripts/inspect_video.py "<URL>", Read its 2 resulting JPEG files, then immediately write your complete response. Never loop over multiple videos.`;
+          `\n\n[OPTIONAL VISUAL INSPECTION TOOL]: If ${creatorName} asks to visually/audibly break down why a winning video worked, inspect AT MOST 1 top URL by running: python3 "${path.join(process.cwd(), "scripts", "inspect_video.py")}" "<URL>", Read its 2 resulting JPEG files, then immediately write your complete response. Never loop over multiple videos.`;
       }
     }
 

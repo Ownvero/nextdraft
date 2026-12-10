@@ -1,78 +1,116 @@
 import { NextRequest, NextResponse } from "next/server";
+import {
+  SESSION_COOKIE,
+  SESSION_HEADER,
+  SESSION_QUERY_PARAM,
+  getOrCreateSessionToken,
+  tokensMatch,
+} from "@/lib/session";
 
 const LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 const LOCAL_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i;
 
+// OAuth providers redirect the user's system browser here (no session cookie);
+// these routes are protected by a single-use OAuth state check instead.
+const OAUTH_CALLBACK_RE = /^\/api\/plugins\/[^/]+\/callback$/;
+
+function forbidden(message: string, isApi: boolean) {
+  return isApi
+    ? NextResponse.json({ error: message }, { status: 403 })
+    : new NextResponse(message, { status: 403, headers: { "content-type": "text/plain" } });
+}
+
+function signInRequired(isApi: boolean) {
+  if (isApi) {
+    return NextResponse.json(
+      { error: "Unauthorized: open Nextdraft from the app or the sign-in link printed by npm run dev." },
+      { status: 401 }
+    );
+  }
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>Nextdraft</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;font-family:-apple-system,sans-serif;background:#0B1728;color:#EAF2F5}
+.b{max-width:440px;padding:24px;text-align:center;line-height:1.5}code{background:#172739;padding:2px 6px;border-radius:6px}</style></head>
+<body><div class="b"><h1 style="font-size:18px">Sign-in link required</h1>
+<p>Open Nextdraft from <code>Nextdraft.app</code>, or use the sign-in link printed in the terminal by <code>npm run dev</code>.</p></div></body></html>`;
+  return new NextResponse(html, { status: 401, headers: { "content-type": "text/html; charset=utf-8" } });
+}
+
 export function middleware(req: NextRequest) {
-  const { pathname } = req.nextUrl;
+  const { pathname, searchParams } = req.nextUrl;
+  const isApi = pathname.startsWith("/api/");
 
-  if (!pathname.startsWith("/api/")) {
-    return NextResponse.next();
-  }
-
-  // One-time token Instagram Reels temp tunnel is fetched externally by Meta's servers
-  if (pathname.startsWith("/api/media/ig-temp/")) {
-    return NextResponse.next();
-  }
-
-  // 1. Prevent DNS rebinding: require a localhost Host header
+  // 1. Prevent DNS rebinding and tunnel exposure: only answer to a localhost Host header.
   const host = (req.headers.get("host") || "").trim();
   if (!LOCAL_HOST_RE.test(host)) {
-    return NextResponse.json(
-      { error: "Forbidden: API is restricted to localhost." },
-      { status: 403 }
-    );
+    return forbidden("Forbidden: Nextdraft only answers on localhost.", isApi);
   }
 
-  // OAuth browser redirects (GET) arrive from external providers (e.g. TikTok)
-  const isOAuthCallback =
-    req.method === "GET" &&
-    /^\/api\/plugins\/[^/]+\/callback$/.test(pathname);
-  if (isOAuthCallback) {
+  if (req.method === "GET" && OAUTH_CALLBACK_RE.test(pathname)) {
     return NextResponse.next();
   }
 
-  // 2. Prevent cross-site browser requests (CSRF / malicious tab calling localhost:3000)
+  // 2. Prevent cross-site browser requests (CSRF, or a malicious tab calling localhost).
   const origin = req.headers.get("origin");
   if (origin && !LOCAL_ORIGIN_RE.test(origin)) {
-    return NextResponse.json(
-      { error: "Forbidden: cross-origin API request blocked." },
-      { status: 403 }
-    );
+    return forbidden("Forbidden: cross-origin request blocked.", isApi);
   }
-
   const fetchSite = (req.headers.get("sec-fetch-site") || "").toLowerCase();
-  if (fetchSite === "cross-site") {
-    return NextResponse.json(
-      { error: "Forbidden: cross-site API request blocked." },
-      { status: 403 }
-    );
+  if (isApi && fetchSite === "cross-site") {
+    return forbidden("Forbidden: cross-site request blocked.", isApi);
   }
-
-  // 3. For state-changing requests, also reject non-localhost Referer if present
   if (req.method !== "GET" && req.method !== "HEAD") {
     const referer = req.headers.get("referer");
     if (referer) {
       try {
-        const refOrigin = new URL(referer).origin;
-        if (!LOCAL_ORIGIN_RE.test(refOrigin)) {
-          return NextResponse.json(
-            { error: "Forbidden: cross-origin referer blocked." },
-            { status: 403 }
-          );
+        if (!LOCAL_ORIGIN_RE.test(new URL(referer).origin)) {
+          return forbidden("Forbidden: cross-origin referer blocked.", isApi);
         }
       } catch {
-        return NextResponse.json(
-          { error: "Forbidden: invalid referer." },
-          { status: 403 }
-        );
+        return forbidden("Forbidden: invalid referer.", isApi);
       }
     }
   }
 
-  return NextResponse.next();
+  // 3. Local session: the owner's browser or the Nextdraft.app wrapper only.
+  let expected: string;
+  try {
+    expected = getOrCreateSessionToken();
+  } catch {
+    return NextResponse.json({ error: "Session store unavailable." }, { status: 500 });
+  }
+
+  const queryToken = searchParams.get(SESSION_QUERY_PARAM);
+  if (!isApi && req.method === "GET" && queryToken) {
+    if (!tokensMatch(queryToken, expected)) return signInRequired(false);
+    const clean = req.nextUrl.clone();
+    clean.searchParams.delete(SESSION_QUERY_PARAM);
+    const res = NextResponse.redirect(clean, 303);
+    res.cookies.set(SESSION_COOKIE, expected, {
+      httpOnly: true,
+      sameSite: "strict",
+      path: "/",
+      secure: false, // plain-http loopback only
+      maxAge: 60 * 60 * 24 * 30,
+    });
+    res.headers.set("referrer-policy", "no-referrer");
+    return res;
+  }
+
+  const presented =
+    req.cookies.get(SESSION_COOKIE)?.value ?? req.headers.get(SESSION_HEADER) ?? null;
+  if (!tokensMatch(presented, expected)) {
+    return signInRequired(isApi);
+  }
+
+  const res = NextResponse.next();
+  res.headers.set("x-frame-options", "DENY");
+  res.headers.set("x-content-type-options", "nosniff");
+  res.headers.set("referrer-policy", "no-referrer");
+  return res;
 }
 
 export const config = {
-  matcher: ["/api/:path*"],
+  runtime: "nodejs",
+  // Everything except Next's static build assets and the public brand files.
+  matcher: ["/((?!_next/static|_next/image|favicon\\.ico|nextdraft-[a-z-]+\\.(?:svg|png)).*)"],
 };

@@ -21,9 +21,21 @@ function runCliProcess(
   timeoutMs = 120_000
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
+    // Run outside the repo with a minimal environment so CLI agents never see
+    // data/db.json, .env files or server secrets by default.
+    const agentCwd = path.join(os.tmpdir(), "nextdraft-agent");
+    fs.mkdirSync(agentCwd, { recursive: true, mode: 0o700 });
     const child = spawn(bin, args, {
+      cwd: agentCwd,
       stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, PATH: EXTENDED_PATH },
+      env: {
+        PATH: EXTENDED_PATH,
+        HOME: process.env.HOME ?? "",
+        USER: process.env.USER ?? "",
+        LANG: process.env.LANG ?? "en_US.UTF-8",
+        TMPDIR: process.env.TMPDIR ?? os.tmpdir(),
+        NODE_ENV: "production",
+      } as NodeJS.ProcessEnv,
     });
 
     let stdout = "";
@@ -485,7 +497,20 @@ async function callClaudeCli(
     "--output-format",
     "text",
     "--allowedTools",
-    "WebSearch,WebFetch,Bash(yt-dlp:*),Bash(python3 *inspect_video.py*),Read",
+    // Read is limited to Brand Brain, personas, skills, media and temp
+    // storyboards: never data/db.json (credentials) or the rest of the disk.
+    [
+      "WebSearch",
+      "WebFetch",
+      "Bash(yt-dlp:*)",
+      "Bash(python3 *inspect_video.py*)",
+      `Read(/${path.join(process.cwd(), "data", "brain")}/**)`,
+      `Read(/${path.join(process.cwd(), "data", "personas")}/**)`,
+      `Read(/${path.join(process.cwd(), "data", "skills")}/**)`,
+      `Read(/${path.join(process.cwd(), "data", "media")}/**)`,
+      `Read(/${os.tmpdir()}/**)`,
+      `Read(/${fs.realpathSync(os.tmpdir())}/**)`,
+    ].join(","),
   ];
   const validClaudeModel =
     model === "sonnet" ||

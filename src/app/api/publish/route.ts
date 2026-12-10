@@ -1,9 +1,9 @@
-import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { readDb, writeDb } from "@/lib/store";
-import { registerTempVideo, revokeTempVideo } from "@/lib/temp-media";
+import { shareFilePublicly } from "@/lib/media-share";
+import { UnsafePathError, resolveSafeFile } from "@/lib/safe-paths";
 import { getValidTikTokAccessToken } from "@/lib/tiktok";
 import { getPostizSnapshot, invalidatePostizCache, postizApiBase } from "@/lib/postiz";
 import type { Platform } from "@/lib/types";
@@ -11,130 +11,29 @@ import type { Platform } from "@/lib/types";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const EXTENDED_PATH = [
-  process.env.HOME ? `${process.env.HOME}/.local/bin` : "",
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  process.env.PATH || "",
-]
-  .filter(Boolean)
-  .join(":");
-
-function findCloudflaredBin(): string | null {
-  for (const candidate of [
-    "/opt/homebrew/bin/cloudflared",
-    "/usr/local/bin/cloudflared",
-  ]) {
-    if (fs.existsSync(candidate)) return candidate;
-  }
-  return null;
-}
-
-async function startQuickTunnel(
-  localPort = 3000
-): Promise<{ url: string; stop: () => void }> {
-  const bin = findCloudflaredBin() || "cloudflared";
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    let child: ChildProcess;
-    try {
-      child = spawn(
-        bin,
-        ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${localPort}`],
-        {
-          env: { ...process.env, PATH: EXTENDED_PATH },
-          stdio: ["ignore", "pipe", "pipe"],
-        }
-      );
-    } catch {
-      reject(
-        new Error(
-          'cloudflared is not installed. Run "brew install cloudflared" in Terminal once to publish local MP4s straight to Instagram.'
-        )
-      );
-      return;
-    }
-
-    const stop = () => {
-      try {
-        child.kill("SIGTERM");
-      } catch {}
-    };
-
-    const timer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        stop();
-        reject(new Error("Timed out starting temporary Cloudflare tunnel."));
-      }
-    }, 20_000);
-
-    const onChunk = (buf: Buffer) => {
-      if (settled) return;
-      const text = buf.toString("utf-8");
-      const match = text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
-      if (match) {
-        settled = true;
-        clearTimeout(timer);
-        resolve({ url: match[0], stop });
-      }
-    };
-
-    child.stdout?.on("data", onChunk);
-    child.stderr?.on("data", onChunk);
-    child.on("error", () => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(
-          new Error(
-            'cloudflared is not installed. Run "brew install cloudflared" in Terminal once to publish local MP4s straight to Instagram.'
-          )
-        );
-      }
-    });
-    child.on("exit", (code) => {
-      if (!settled) {
-        settled = true;
-        clearTimeout(timer);
-        reject(
-          new Error(
-            `Temporary Cloudflare tunnel exited early (code ${code ?? "?"}).`
-          )
-        );
-      }
-    });
-  });
-}
-
 async function publishLocalVideoToInstagramReel(
-  videoPath: string,
-  caption: string,
-  port = 3000
+  realVideoPath: string,
+  caption: string
 ): Promise<{ mediaId: string }> {
-  const token = registerTempVideo(videoPath);
-  const tunnel = await startQuickTunnel(port);
-  const publicUrl = `${tunnel.url}/api/media/ig-temp/${token}`;
-
+  // Dedicated single-file server + tunnel; the studio itself is never exposed.
+  const share = await shareFilePublicly(realVideoPath);
   try {
-    // Wait briefly for Cloudflare quick-tunnel DNS to become reachable before Meta fetches it
+    // Wait for the quick-tunnel hostname to resolve before Meta fetches it.
     for (let i = 0; i < 6; i++) {
       await new Promise((r) => setTimeout(r, 1500));
       try {
-        const probe = await fetch(publicUrl, {
+        const probe = await fetch(share.publicUrl, {
           method: "HEAD",
           signal: AbortSignal.timeout(4000),
         });
         if (probe.ok) break;
       } catch {
-        // Retry until tunnel edge propagates
+        // Retry until the tunnel edge propagates.
       }
     }
-
-    return await publishInstagramReelByUrl(publicUrl, caption);
+    return await publishInstagramReelByUrl(share.publicUrl, caption);
   } finally {
-    tunnel.stop();
-    revokeTempVideo(token);
+    share.close();
   }
 }
 
@@ -447,12 +346,24 @@ export async function POST(req: NextRequest) {
     const job = (db.videoJobs || []).find(
       (j) => j.cardId === card.id && j.outputVideoPath
     );
-    const resolvedVideoPath =
+    const candidateVideoPath =
       body.videoPath?.trim() ||
       job?.outputVideoPath ||
       card.renderedVideoPath ||
       card.footagePath ||
       "";
+    // Only real, validated video files may be uploaded or shared publicly.
+    let resolvedVideoPath = "";
+    if (candidateVideoPath) {
+      try {
+        resolvedVideoPath = resolveSafeFile(candidateVideoPath, ["video"]);
+      } catch (err) {
+        if (err instanceof UnsafePathError) {
+          return NextResponse.json({ error: `Video file rejected: ${err.message}` }, { status: err.status });
+        }
+        throw err;
+      }
+    }
 
     let postizPostId: string | undefined;
     let detailMessage: string | undefined;
@@ -549,12 +460,7 @@ export async function POST(req: NextRequest) {
         const res = await publishInstagramReelByUrl(publicUrl, caption);
         detailMessage = `Published Reel to Instagram (ID: ${res.mediaId})`;
       } else if (resolvedVideoPath && fs.existsSync(resolvedVideoPath)) {
-        const reqPort = Number(new URL(req.url).port) || 3000;
-        const res = await publishLocalVideoToInstagramReel(
-          resolvedVideoPath,
-          caption,
-          reqPort
-        );
+        const res = await publishLocalVideoToInstagramReel(resolvedVideoPath, caption);
         detailMessage = `Published local MP4 as Instagram Reel (ID: ${res.mediaId})`;
       } else {
         return NextResponse.json(

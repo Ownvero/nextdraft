@@ -10,6 +10,7 @@ import {
   type ProjectExportFormat,
 } from "@/lib/project-export";
 import { readDb, writeDb } from "@/lib/store";
+import { UnsafePathError, resolveSafeFile } from "@/lib/safe-paths";
 
 const execFileAsync = promisify(execFile);
 
@@ -56,8 +57,17 @@ export async function POST(req: NextRequest) {
       ? db.cards.find((c) => c.id === job.cardId)
       : undefined;
 
+    let requestedVideo = "";
+    if (body.videoPath) {
+      try {
+        requestedVideo = resolveSafeFile(body.videoPath, ["video"]);
+      } catch (err) {
+        if (err instanceof UnsafePathError) return NextResponse.json({ error: err.message }, { status: err.status });
+        throw err;
+      }
+    }
     const primaryVideoPath =
-      (body.videoPath && fs.existsSync(body.videoPath) && body.videoPath) ||
+      requestedVideo ||
       (job?.outputVideoPath &&
         fs.existsSync(job.outputVideoPath) &&
         job.outputVideoPath) ||

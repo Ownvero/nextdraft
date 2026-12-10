@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { readDb, writeDb } from "@/lib/store";
 import { renderEditedVideo } from "@/lib/video-engine";
+import { UnsafePathError, resolveSafeFile } from "@/lib/safe-paths";
 
 export const dynamic = "force-dynamic";
 
@@ -23,12 +24,19 @@ export async function POST(req: NextRequest) {
       ? db.cards.find((c) => c.id === body.cardId)
       : undefined;
 
-    const inputPath = (body.inputPath || card?.footagePath || "").trim();
-    if (!inputPath) {
+    const rawInput = (body.inputPath || card?.footagePath || "").trim();
+    if (!rawInput) {
       return NextResponse.json(
         { error: "Upload a video or provide a local Mac file path first." },
         { status: 400 }
       );
+    }
+    let inputPath: string;
+    try {
+      inputPath = resolveSafeFile(rawInput, ["video"]);
+    } catch (err) {
+      if (err instanceof UnsafePathError) return NextResponse.json({ error: err.message }, { status: err.status });
+      throw err;
     }
 
     const cardId = card?.id || `clip-${Date.now()}`;

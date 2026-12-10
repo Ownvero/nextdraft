@@ -166,7 +166,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     }
 
     @objc private func goHome() {
-        webView.load(URLRequest(url: studioURL))
+        webView.load(URLRequest(url: signedInURL()))
+    }
+
+    /// The studio requires a local session. The server keeps its secret in
+    /// data/.session-token (0600); hand it over once so the server can set an
+    /// HttpOnly cookie, then the token is stripped from the URL.
+    private func signedInURL() -> URL {
+        let tokenPath = "\(appRoot)/data/.session-token"
+        guard let raw = try? String(contentsOfFile: tokenPath, encoding: .utf8) else { return studioURL }
+        let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard token.count == 64, token.allSatisfy({ $0.isHexDigit }) else { return studioURL }
+        var comps = URLComponents(url: studioURL, resolvingAgainstBaseURL: false)!
+        comps.queryItems = [URLQueryItem(name: "nd_token", value: token)]
+        return comps.url ?? studioURL
     }
 
     private func ensureServerAndLoad() {
@@ -179,7 +192,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                 guard let self = self, attempt == self.startupAttempt else { return }
                 if ready {
                     self.serverReady = true
-                    self.webView.load(URLRequest(url: self.studioURL))
+                    self.webView.load(URLRequest(url: self.signedInURL()))
                     return
                 }
                 self.startServer(attempt: attempt)
@@ -242,7 +255,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
                     guard attempt == self.startupAttempt, !self.serverReady else { return }
                     if ready {
                         self.serverReady = true
-                        self.webView.load(URLRequest(url: self.studioURL))
+                        self.webView.load(URLRequest(url: self.signedInURL()))
                     } else {
                         self.pollUntilReady(attemptsLeft: attemptsLeft - 1, attempt: attempt)
                     }
