@@ -523,6 +523,8 @@ async function prepareSelfContainedOverlay(
     targetColor.colorTransfer,
     "-color_range",
     targetColor.colorRange,
+    "-movflags",
+    "+write_colr",
   ];
 
   let fc = "";
