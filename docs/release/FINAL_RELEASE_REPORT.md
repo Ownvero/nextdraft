@@ -4,6 +4,8 @@
 
 **GO for the 1.0.0 source release.** The exact versioned product snapshot tested on Apple M4, macOS 27.2.1, is `20c017c89a139e74432a5452f052b0890624c88b`. This evidence update changes documentation only. The [GitHub release](https://github.com/Ownvero/nextdraft/releases/tag/v1.0.0) carries the versioned source archives and the SHA-256 manifest. The previous source prerelease remains available.
 
+GitHub published the annotated `v1.0.0` tag at `350e15f82b137e0abeac9ded9487ed3686ea7f8d` as the latest stable source release. The public ZIP and tarball were downloaded and both matched the published SHA-256 manifest. This receipt records the immutable release assets without changing the tag. [Verified SHA-256 manifest](v1.0.0.SHA256SUMS)
+
 The versioned checkout passed `npm run typecheck`, `npm test` (78 of 78), `NEXT_TELEMETRY_DISABLED=1 npm run build`, both npm audits and the tracked-source secret scan. The 1.0.0 native bundle compiled, passed metadata checks and automatically signed into the isolated studio. The prior product verification below covers shutdown, restart, wrong-server refusal, updater rollback, a live Codex edit and revision, and native Bang On Pro handoff. The product code is unchanged from that verified snapshot.
 
 Claude Code authenticated and reached Anthropic through the native application. The account's weekly usage allowance had been reached, preventing a completed live Claude revision. The failed attempt preserved the previous render and the original footage checksums. The owner authorised source publication with the live Claude result pending. No Developer ID identity was available for this run. This is a source distribution.
