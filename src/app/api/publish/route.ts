@@ -5,6 +5,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { readDb, writeDb } from "@/lib/store";
 import { registerTempVideo, revokeTempVideo } from "@/lib/temp-media";
 import { getValidTikTokAccessToken } from "@/lib/tiktok";
+import { getPostizSnapshot, invalidatePostizCache, postizApiBase } from "@/lib/postiz";
 import type { Platform } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -147,7 +148,7 @@ async function uploadLocalVideoToPostiz(
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: "video/mp4" }), filename);
 
-  const res = await fetch(`${baseUrl}/public/v1/upload`, {
+  const res = await fetch(`${baseUrl}/upload`, {
     method: "POST",
     headers: { Authorization: apiKey },
     body: form,
@@ -392,7 +393,7 @@ async function publishInstagramReelByUrl(
 
 export async function GET() {
   const db = readDb();
-  const { postizApiUrl, postizApiKey, plugins } = db.settings;
+  const { plugins } = db.settings;
 
   const direct = {
     tiktok: Boolean(plugins.tiktok.accessToken),
@@ -400,41 +401,22 @@ export async function GET() {
     youtube: Boolean(plugins.youtube.handle || plugins.youtube.channelUrl),
   };
 
-  if (!postizApiUrl || !postizApiKey) {
-    return NextResponse.json({
-      connected: false,
-      integrations: [],
-      direct,
-    });
-  }
-
-  try {
-    const base = postizApiUrl.replace(/\/$/, "");
-    const res = await fetch(`${base}/public/v1/integrations`, {
-      headers: { Authorization: postizApiKey },
-    });
-    if (!res.ok) {
-      return NextResponse.json({
-        connected: false,
-        error: `Postiz returned HTTP ${res.status}`,
-        integrations: [],
-        direct,
-      });
-    }
-    const integrations = await res.json();
-    return NextResponse.json({
-      connected: true,
-      integrations: Array.isArray(integrations) ? integrations : [],
-      direct,
-    });
-  } catch (err) {
-    return NextResponse.json({
-      connected: false,
-      error: err instanceof Error ? err.message : "Could not reach Postiz",
-      integrations: [],
-      direct,
-    });
-  }
+  // Shared, cached Postiz snapshot (the public API is heavily rate limited).
+  const snapshot = await getPostizSnapshot();
+  return NextResponse.json({
+    connected: snapshot.connected,
+    error: snapshot.error,
+    integrations: snapshot.channels
+      .filter((c) => !c.disabled)
+      .map((c) => ({
+        id: c.id,
+        name: c.handle ? `${c.name} (@${c.handle})` : c.name,
+        providerIdentifier: c.identifier,
+        platform: c.platform,
+        picture: c.picture,
+      })),
+    direct,
+  });
 }
 
 export async function POST(req: NextRequest) {
@@ -484,7 +466,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const base = postizApiUrl.replace(/\/$/, "");
+      const base = postizApiBase(postizApiUrl);
       const mediaItems: { id: string; path: string }[] = [];
 
       if (resolvedVideoPath && fs.existsSync(resolvedVideoPath)) {
@@ -507,7 +489,7 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const postRes = await fetch(`${base}/public/v1/posts`, {
+      const postRes = await fetch(`${base}/posts`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -539,6 +521,7 @@ export async function POST(req: NextRequest) {
       }
       const postData = await postRes.json();
       postizPostId = String(postData?.id || postData?.[0]?.postId || "scheduled");
+      invalidatePostizCache();
       detailMessage =
         mediaItems.length > 0
           ? "Uploaded MP4 and scheduled via Postiz"
