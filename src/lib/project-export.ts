@@ -189,13 +189,13 @@ function framesToFcpxmlTime(frames: number, spec: FrameRateSpec): string {
   return `${num / d}/${den / d}s`;
 }
 
-export function findBangOnEditorAppPath(): string | null {
+export function findBangOnProAppPath(): string | null {
   if (process.platform !== "darwin") return null;
   const candidates = [
-    path.join(os.homedir(), "Applications", "Bang On Editor.app"),
-    "/Applications/Bang On Editor.app",
-    path.join(os.homedir(), "Applications", "BangOn Editor.app"),
-    "/Applications/BangOn Editor.app",
+    "/Applications/Bang On Pro.app",
+    path.join(os.homedir(), "Applications", "Bang On Pro.app"),
+    "/Applications/BangOn Pro.app",
+    path.join(os.homedir(), "Applications", "BangOn Pro.app"),
   ];
   for (const p of candidates) {
     if (fs.existsSync(p)) return p;
@@ -203,8 +203,8 @@ export function findBangOnEditorAppPath(): string | null {
   return null;
 }
 
-export function isBangOnEditorInstalled(): boolean {
-  return findBangOnEditorAppPath() !== null;
+export function isBangOnProInstalled(): boolean {
+  return findBangOnProAppPath() !== null;
 }
 
 function findWhisperModelPath(): string | null {
@@ -1844,8 +1844,8 @@ export async function exportVideoProject(params: {
     };
   }
 
-  // Native Bang On Editor project folder containing project.json + cache/<assetId>/analysis.json
-  const projectDir = path.join(EXPORTS_DIR, `${slug}-bangon-editor`);
+  // Native Bang On Pro project folder containing project.json + cache/<assetId>/analysis.json
+  const projectDir = path.join(EXPORTS_DIR, `${slug}-bangon-pro`);
   if (!fs.existsSync(projectDir)) {
     fs.mkdirSync(projectDir, { recursive: true });
   }
@@ -1871,7 +1871,7 @@ export async function exportVideoProject(params: {
     );
   }
 
-  const downloadFilename = `${slug}-bangon-editor.json`;
+  const downloadFilename = `${slug}-bangon-pro.json`;
 
   return {
     format: params.format,

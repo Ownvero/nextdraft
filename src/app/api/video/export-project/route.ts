@@ -5,8 +5,8 @@ import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import {
   exportVideoProject,
-  findBangOnEditorAppPath,
-  isBangOnEditorInstalled,
+  findBangOnProAppPath,
+  isBangOnProInstalled,
   type ProjectExportFormat,
 } from "@/lib/project-export";
 import { readDb, writeDb } from "@/lib/store";
@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   return NextResponse.json({
-    bangOnInstalled: isBangOnEditorInstalled(),
+    bangOnInstalled: isBangOnProInstalled(),
     platform: process.platform,
   });
 }
@@ -126,7 +126,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const bangOnAppPath = findBangOnEditorAppPath();
+    const bangOnAppPath = findBangOnProAppPath();
     const bangOnInstalled = bangOnAppPath !== null;
     let openedInApp = false;
 
