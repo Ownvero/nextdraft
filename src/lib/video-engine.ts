@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 import { verifyRenderedVideo } from "./render-integrity";
+import { defaultExportResolution, selectExportCanvas, type ExportResolution } from "./export-resolution";
 import type { RenderStats, SpeechSegment, VideoMeta } from "./types";
 
 const execFileAsync = promisify(execFile);
@@ -61,6 +62,7 @@ export interface RenderOptions {
   minSilenceSec: number; // e.g., 0.35
   paddingSec: number; // e.g., 0.08
   aspectMode: "original" | "vertical-crop" | "vertical-blur";
+  exportResolution?: ExportResolution;
   burnCaptions: boolean;
   captionStyle: "bold-yellow" | "creator-indigo" | "clean-white";
 }
@@ -98,7 +100,7 @@ export async function probeVideo(filePath: string): Promise<VideoMeta> {
       "-v",
       "error",
       "-show_entries",
-      "format=duration:stream=codec_type,width,height,r_frame_rate",
+      "format=duration:stream=codec_type,width,height,r_frame_rate:stream_side_data=rotation:stream_tags=rotate",
       "-of",
       "json",
       filePath,
@@ -113,17 +115,24 @@ export async function probeVideo(filePath: string): Promise<VideoMeta> {
       width?: number;
       height?: number;
       r_frame_rate?: string;
+      side_data_list?: { rotation?: number }[];
+      tags?: { rotate?: string };
     }[];
   };
 
   const vStream = parsed.streams?.find((s) => s.codec_type === "video");
   const aStream = parsed.streams?.find((s) => s.codec_type === "audio");
   const duration = Number(parsed.format?.duration ?? 0);
+  const rotation = vStream?.side_data_list?.find((data) => data.rotation !== undefined)?.rotation ??
+    Number(vStream?.tags?.rotate ?? 0);
+  const quarterTurn = Math.abs(rotation % 180) === 90;
+  const width = vStream?.width ?? 1920;
+  const height = vStream?.height ?? 1080;
 
   return {
     duration: Number.isFinite(duration) ? Number(duration.toFixed(3)) : 0,
-    width: vStream?.width ?? 1920,
-    height: vStream?.height ?? 1080,
+    width: quarterTurn ? height : width,
+    height: quarterTurn ? width : height,
     fps: parseFrameRate(vStream?.r_frame_rate),
     sizeBytes: stat.size,
     hasAudio: Boolean(aStream),
@@ -466,7 +475,7 @@ async function burnCaptionsOntoVideo(
 
   await execFileAsync("ffmpeg", ffmpegArgs, {
     env: EXEC_ENV,
-    timeout: 240_000,
+    timeout: 45 * 60_000,
     maxBuffer: 8 * 1024 * 1024,
   });
 }
@@ -659,13 +668,9 @@ async function renderEditInDirectory(opts: RenderOptions, outputDir: string): Pr
     outPath: xmlOutPath,
   });
 
-  // Compute target output dimensions
-  let outWidth = meta.width % 2 === 0 ? meta.width : meta.width - 1;
-  let outHeight = meta.height % 2 === 0 ? meta.height : meta.height - 1;
-  if (opts.aspectMode === "vertical-crop" || opts.aspectMode === "vertical-blur") {
-    outWidth = 1080;
-    outHeight = 1920;
-  }
+  const preset = opts.exportResolution ?? defaultExportResolution;
+  const dimensions = selectExportCanvas(preset, meta, opts.aspectMode !== "original");
+  const { width: outWidth, height: outHeight } = dimensions;
 
   // Build FFmpeg cut + reframe filtergraph
   const filterParts: string[] = [];
@@ -701,18 +706,19 @@ async function renderEditInDirectory(opts: RenderOptions, outputDir: string): Pr
   // Framing step
   if (opts.aspectMode === "vertical-crop") {
     filterParts.push(
-      `[vcat]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1[vfinal]`
+      `[vcat]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight},setsar=1[vfinal]`
     );
   } else if (opts.aspectMode === "vertical-blur") {
     filterParts.push(
       `[vcat]split=2[vbg][vfg]`,
-      `[vbg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,gblur=sigma=28[bgblur]`,
-      `[vfg]scale=1080:-2:force_original_aspect_ratio=decrease[fgfit]`,
+      `[vbg]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=increase,crop=${outWidth}:${outHeight},gblur=sigma=28[bgblur]`,
+      `[vfg]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=decrease:force_divisible_by=2[fgfit]`,
       `[bgblur][fgfit]overlay=(W-w)/2:(H-h)/2,setsar=1[vfinal]`
     );
   } else {
     filterParts.push(
-      `[vcat]scale=${outWidth}:${outHeight},setsar=1[vfinal]`
+      `[vcat]scale=${outWidth}:${outHeight}:force_original_aspect_ratio=decrease:force_divisible_by=2,` +
+      `pad=${outWidth}:${outHeight}:(ow-iw)/2:(oh-ih)/2,setsar=1[vfinal]`
     );
   }
 
@@ -745,7 +751,7 @@ async function renderEditInDirectory(opts: RenderOptions, outputDir: string): Pr
 
   await execFileAsync("ffmpeg", cutArgs, {
     env: EXEC_ENV,
-    timeout: 240_000,
+    timeout: 45 * 60_000,
     maxBuffer: 8 * 1024 * 1024,
   });
 
@@ -798,7 +804,7 @@ async function renderEditInDirectory(opts: RenderOptions, outputDir: string): Pr
     fs.rmSync(workDir, { recursive: true, force: true });
   } catch {}
 
-  const renderedDuration = await verifyRenderedVideo(finalVideoPath, outputDir, EXEC_ENV);
+  const renderedDuration = await verifyRenderedVideo(finalVideoPath, outputDir, EXEC_ENV, undefined, undefined, dimensions);
   const removedSeconds = Math.max(
     0,
     Number((meta.duration - renderedDuration).toFixed(2))

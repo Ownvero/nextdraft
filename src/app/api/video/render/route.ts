@@ -1,3 +1,4 @@
+import { isExportResolution } from "@/lib/export-resolution";
 import { NextRequest, NextResponse } from "next/server";
 import { scrubCurrentSecrets } from "@/lib/server-redact";
 import { readDb, updateDb } from "@/lib/store";
@@ -15,10 +16,16 @@ export async function POST(req: NextRequest) {
       silenceDb?: number;
       minSilenceSec?: number;
       paddingSec?: number;
+      exportResolution?: unknown;
       aspectMode?: "original" | "vertical-crop" | "vertical-blur";
       burnCaptions?: boolean;
       captionStyle?: "bold-yellow" | "creator-indigo" | "clean-white";
     };
+
+    const { exportResolution } = body;
+    if (exportResolution !== undefined && !isExportResolution(exportResolution)) {
+      return NextResponse.json({ error: "Choose a supported export resolution." }, { status: 400 });
+    }
 
     const db = readDb();
     const card = body.cardId
@@ -55,6 +62,7 @@ export async function POST(req: NextRequest) {
       silenceDb: body.silenceDb ?? -32,
       minSilenceSec: body.minSilenceSec ?? 0.35,
       paddingSec: body.paddingSec ?? 0.08,
+      exportResolution,
       aspectMode: body.aspectMode ?? "original",
       burnCaptions: body.burnCaptions ?? true,
       captionStyle: body.captionStyle ?? "bold-yellow",

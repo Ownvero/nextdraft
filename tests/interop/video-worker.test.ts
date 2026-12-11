@@ -82,6 +82,9 @@ describe("Cutter video worker", () => {
       "exec", "--json", "--strict-config", "--ignore-user-config", "--model", "gpt-6.2-sol",
     ]), expect.objectContaining({ cwd: job.workDir }));
     const callArgs = mocked.spawn.mock.calls[0][1] as string[];
+    expect(job.exportResolution).toBe("4k");
+    expect(callArgs.at(-1)).toContain("Required final resolution: 4K");
+    expect(callArgs.at(-1)).toContain("3840x2160");
     expect(callArgs).toContain('default_permissions="cutter"');
     expect(callArgs).toContain('approval_policy="never"');
     expect(callArgs).toContain('permissions.cutter.network.enabled=false');
@@ -100,6 +103,25 @@ describe("Cutter video worker", () => {
     await vi.waitFor(() => expect(db.videoJobs[0]).toMatchObject({
       status: "completed", outputVideoPath: output, outputDurationSec: 3, outputVersion: 1,
     }));
+  });
+
+  it("retains an explicit output resolution when retrying and accepts a new one for revisions", async () => {
+    editor("codex-cli", "default");
+    const { job } = await startAutonomousVideoJob({ prompt: "Film shot in 720p. Export in 1080p.", cardId: "card" });
+    expect(job.exportResolution).toBe("1080p");
+    child.emit("close", 1);
+    await vi.waitFor(() => expect(db.videoJobs[0].status).toBe("failed"));
+
+    const retryChild = childProcess();
+    mocked.spawn.mockReturnValue(retryChild);
+    const { job: retry } = await retryAutonomousVideoJob(job.id);
+    expect(retry.exportResolution).toBe("1080p");
+    expect(mocked.spawn.mock.calls.at(-1)?.[1].at(-1)).toContain("1920x1080");
+    retryChild.emit("close", 1);
+    await vi.waitFor(() => expect(db.videoJobs[0].status).toBe("failed"));
+
+    const revised = reviseAutonomousVideoJob(retry.id, "Render the final in 3840 × 2160.");
+    expect(revised.exportResolution).toBe("4k");
   });
 
   it("retries an interrupted job with the same inputs and the newly saved provider", async () => {

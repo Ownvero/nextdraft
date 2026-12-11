@@ -1,5 +1,6 @@
 "use client";
 
+import { defaultExportResolution, exportResolutions, isExportResolution } from "@/lib/export-resolution";
 import React, { useEffect, useState } from "react";
 import {
   CheckCircle2,
@@ -66,6 +67,7 @@ export default function VideoStudioTab({
   const [aspectMode, setAspectMode] = useState<
     "original" | "vertical-crop" | "vertical-blur"
   >("original");
+  const [exportResolution, setExportResolution] = useState(defaultExportResolution);
   const [burnCaptions, setBurnCaptions] = useState(true);
   const [captionStyle, setCaptionStyle] = useState<
     "bold-yellow" | "creator-indigo" | "clean-white"
@@ -197,6 +199,7 @@ export default function VideoStudioTab({
           minSilenceSec,
           paddingSec: 0.08,
           aspectMode,
+          exportResolution,
           burnCaptions,
           captionStyle,
         }),
@@ -542,7 +545,7 @@ export default function VideoStudioTab({
                   }
                   className="w-full rounded-lg border border-zinc-800 bg-[#121216] px-2.5 py-1.5 text-xs text-zinc-200"
                 >
-                  <option value="original">Keep Original Aspect (YouTube / Source)</option>
+                  <option value="original">Keep source framing</option>
                   <option value="vertical-crop">
                     9:16 Vertical Center Crop (Reels / Shorts / TikTok)
                   </option>
@@ -551,6 +554,22 @@ export default function VideoStudioTab({
                   </option>
                 </select>
               </div>
+
+              <label className="block text-xs font-medium text-zinc-200">
+                Export resolution
+                <select
+                  value={exportResolution}
+                  disabled={rendering}
+                  onChange={(event) => {
+                    if (isExportResolution(event.target.value)) setExportResolution(event.target.value);
+                  }}
+                  className="mt-1 w-full rounded-lg border border-zinc-800 bg-[#121216] px-2.5 py-1.5 text-xs text-zinc-200"
+                >
+                  {Object.keys(exportResolutions).map((value) => (
+                    <option key={value} value={value}>{value === "4k" ? "4K UHD" : value}</option>
+                  ))}
+                </select>
+              </label>
 
               <div className="border-t border-zinc-800/80 pt-2.5">
                 <label className="flex cursor-pointer items-center justify-between text-xs font-medium text-zinc-200">

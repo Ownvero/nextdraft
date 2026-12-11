@@ -1,3 +1,5 @@
+import type { ExportResolution } from "./export-resolution";
+
 export type Platform = "youtube" | "instagram" | "tiktok" | "twitter";
 
 export type PipelineStage =
@@ -131,6 +133,7 @@ export interface VideoJob {
   workDir: string;
   outputVideoPath?: string;
   outputDurationSec?: number;
+  exportResolution?: ExportResolution;
   outputVersion?: number;
   status: "running" | "completed" | "failed" | "canceled";
   claudeSessionId?: string;

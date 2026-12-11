@@ -26,9 +26,15 @@ it("keeps each verified local render and its Premiere export with its own attemp
     captionStyle: "bold-yellow",
   } as const;
 
+  const dimensions = (file: string) => execFileSync("ffprobe", [
+    "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", file,
+  ], { encoding: "utf8" }).trim();
+
   const first = await renderEditedVideo(options);
+  expect(dimensions(first.renderedVideoPath)).toBe("3840,2160");
   const previousRender = fs.readFileSync(first.renderedVideoPath);
-  const next = await renderEditedVideo(options);
+  const next = await renderEditedVideo({ ...options, exportResolution: "1080p", aspectMode: "vertical-blur" });
+  expect(dimensions(next.renderedVideoPath)).toBe("1080,1920");
   expect(Math.abs(next.stats.editedDuration - 1)).toBeLessThan(1 / 24 + 0.001);
   expect(next.renderedVideoPath).not.toBe(first.renderedVideoPath);
   expect(next.premiereXmlPath).not.toBe(first.premiereXmlPath);
@@ -38,4 +44,4 @@ it("keeps each verified local render and its Premiere export with its own attemp
 
   await expect(renderEditedVideo({ ...options, inputPath: path.join(root, "missing.mp4") })).rejects.toThrow();
   expect(fs.readFileSync(next.renderedVideoPath)).not.toHaveLength(0);
-});
+}, 30_000);

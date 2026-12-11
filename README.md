@@ -84,6 +84,10 @@ Hosted API options include OpenRouter, Grok (xAI), Google Gemini, Anthropic and 
 
 For Cutter, use Claude Code 2.1.314 or newer or Codex CLI 0.176.0 or newer. On macOS the worker uses the built-in sandbox. On Linux install `bubblewrap` and, for Claude Code, `socat`. Rendering commands run with networking disabled inside the job workspace. Provider sign-in and model requests still require network access.
 
+## Video Resolution
+
+NextDraft defaults to 4K UHD. Landscape video exports at 3840 × 2160 and portrait video at 2160 × 3840. Square exports use 2160 × 2160. Choose a different resolution in the Video tab or explicitly request it in a Cutter edit brief, such as “Export in 1080p.” Cutter checks the finished file before publishing it to the project. To upgrade an existing cut to 4K, re-render from the source footage and saved project assets.
+
 ## Video Project Export
 
 From any project's **Video** tab (or any Cutter edit in chat), export editable timelines with linked video/audio tracks, source bins and transcript-based naming:

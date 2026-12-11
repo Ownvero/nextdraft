@@ -4,7 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
 
+import { exportCanvasOptions, type ExportDimensions, type ExportResolution } from "./export-resolution";
+
 const execFileAsync = promisify(execFile);
+
+class RenderResolutionError extends Error {}
 
 async function fileDigest(file: string, signal?: AbortSignal): Promise<string> {
   const digest = createHash("sha256");
@@ -18,6 +22,7 @@ export async function verifyRenderedVideo(
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
   previousOutput?: string,
+  expectedResolution?: ExportResolution | ExportDimensions,
 ): Promise<number> {
   if (path.dirname(file) !== workDir || fs.realpathSync(workDir) !== workDir) {
     throw new Error("Cutter's output folder changed while rendering.");
@@ -53,6 +58,16 @@ export async function verifyRenderedVideo(
       throw new Error("Invalid MP4 stream.");
     }
 
+    if (expectedResolution) {
+      const allowed = typeof expectedResolution === "string"
+        ? exportCanvasOptions(expectedResolution)
+        : [expectedResolution];
+      if (!allowed.some(({ width, height }) => width === stream.width && height === stream.height)) {
+        const expected = allowed.map(({ width, height }) => `${width} × ${height}`).join(" or ");
+        throw new RenderResolutionError(`The rendered video is ${stream.width} × ${stream.height}. Expected ${expected}. Re-render the edit at the selected resolution.`);
+      }
+    }
+
     // Probe validates the container headers. Decode the streams as well to catch
     // partial files whose headers survived an interrupted encode.
     const decoded = await execFileAsync("ffmpeg", [
@@ -74,7 +89,8 @@ export async function verifyRenderedVideo(
       throw new Error("Cutter's output changed during verification.");
     }
     return duration;
-  } catch {
+  } catch (err) {
+    if (err instanceof RenderResolutionError) throw err;
     throw new Error("Cutter's output is invalid, incomplete, or could not be decoded.");
   }
 }

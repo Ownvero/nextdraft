@@ -22,6 +22,8 @@ afterAll(() => {
 describe("render integrity", () => {
   it("accepts a real MP4 independently of its size", async () => {
     await expect(verifyRenderedVideo(valid, workDir, process.env)).resolves.toBe(3);
+    await expect(verifyRenderedVideo(valid, workDir, process.env, undefined, undefined, "4k"))
+      .rejects.toThrow("Expected 3840 × 2160");
   });
 
   it("rejects corrupt and audio-only output", async () => {

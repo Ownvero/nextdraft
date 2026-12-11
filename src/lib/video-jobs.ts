@@ -6,6 +6,7 @@ import { signalProcessGroup, stopProcessGroup } from "./cli-process-group";
 import { addCard, makeId, readBrainFiles, readDb, writeDb } from "./store";
 import { MEDIA_ROOT } from "./video-engine";
 import { verifyRenderedVideo } from "./render-integrity";
+import { defaultExportResolution, exportCanvasOptions, requestedExportResolution, type ExportResolution } from "./export-resolution";
 import { createSecretScrubber, scrubSecretsFromText } from "./redact";
 import type { ChatMessage, RoleModelConfig, VideoJob } from "./types";
 
@@ -201,6 +202,7 @@ function buildAutonomousEditorPrompt(params: {
   workDir: string;
   previousWorkDir?: string;
   previousOutput?: string;
+  exportResolution: ExportResolution;
 }): string {
   const footageLines: string[] = [];
   for (const p of params.footagePaths) {
@@ -220,6 +222,8 @@ function buildAutonomousEditorPrompt(params: {
     }
   }
 
+  const [landscape, portrait, square] = exportCanvasOptions(params.exportResolution);
+  const canvas = ({ width, height }: { width: number; height: number }) => `${width}x${height}`;
   return [
     `You are an Autonomous Video Editor & Motion Graphics Director running directly on the creator's machine.`,
     `Working directory for this project: ${params.workDir}`,
@@ -241,6 +245,7 @@ function buildAutonomousEditorPrompt(params: {
     `   Use the installed HyperFrames runtime. Use npx --offline hyperframes only if the runtime is already installed there.`,
     `2. Transcription accuracy matters: use the highest-accuracy transcription tool/skill available (do NOT rely blindly on tiny Whisper models, especially with UK/London accents; double-check key phrases, contractions like "aren't talking" vs "can't talk", and proper nouns against the audio before locking captions).`,
     `3. Export the final playable H.264 MP4 video (with yuv420p + faststart + AAC audio) to this EXACT path:\n   ${params.outputFilePath}`,
+    `   Required final resolution: ${params.exportResolution.toUpperCase()}. Use ${canvas(landscape)} for landscape, ${canvas(portrait)} for portrait, or ${canvas(square)} for an explicitly square edit. Keep the requested framing and apply it to original media. Render graphics at the final canvas size. Never use the previous rendered MP4 as the picture source or upscale a completed lower-resolution cut. Run ffprobe to verify the final dimensions before finishing.`,
     `4. Visually inspect rendered frames before finishing to verify zero text overlaps (including numbers/labels inside cards), high contrast over bright backgrounds, and zero clipped text or black frames.`,
     `5. For editable NLE export (Premiere Pro, DaVinci Resolve, Bang On Pro), ALSO write a compact JSON manifest at \`${params.workDir}/work/edit_manifest.json\` listing \`{"rawVideoPath": "...", "segments": [[startSec, endSec], ...], "overlays": [{"path": ".../overlay.mov", "label": "Motion Graphics & Captions", "startSec": 0, "durationSec": ...}], "music": [{"path": "...", "gainDb": -16, "fadeIn": 0.6, "fadeOut": 1.5}]}\` (keeping any transparent graphics overlay movie and music file on disk inside \`work/\`; ensure any opaque card/frame overlays either punch a transparent alpha window for V1 or composite any PiP inset directly into the overlay movie so placing it above raw V1 matches the final look).`,
     `6. When done, reply with a concise 2-4 sentence summary of what you edited/created and confirm the final video path.`,
@@ -381,6 +386,7 @@ function spawnVideoWorker(params: {
   outputFilePath: string;
   inputs: string[];
   version: number;
+  exportResolution: ExportResolution;
   worker: ReturnType<typeof videoWorkerSelection>;
 }) {
   const current = readDb();
@@ -554,6 +560,7 @@ function spawnVideoWorker(params: {
       getProcMap().delete(params.jobId);
       const durationSec = await verifyRenderedVideo(
         params.outputFilePath, params.workDir, AGENT_ENV, controller.signal, current.outputVideoPath,
+        params.exportResolution,
       );
 
       const db = readDb();
@@ -641,6 +648,7 @@ export async function startAutonomousVideoJob(params: {
   referenceUrl?: string;
   cardId?: string;
   postToChat?: boolean;
+  exportResolution?: ExportResolution;
 }): Promise<{ job: VideoJob; userMessage?: ChatMessage; replyMessage?: ChatMessage }> {
   const db = readDb();
   const worker = videoWorkerSelection(db.settings.roleModels.editor);
@@ -683,6 +691,7 @@ export async function startAutonomousVideoJob(params: {
     referencePath,
     referenceUrl,
     workDir,
+    exportResolution: params.exportResolution ?? requestedExportResolution(params.prompt) ?? defaultExportResolution,
     status: "running",
     version: 1,
     logs: [{ time: now, message: "Queued autonomous edit job with Video Editor Agent..." }],
@@ -750,7 +759,7 @@ export async function retryAutonomousVideoJob(jobId: string, expectedCardId?: st
   }
   if (existing.outputVideoPath && existing.revisionBrief) {
     return { job: reviseAutonomousVideoJob(jobId, existing.revisionBrief, {
-      expectedCardId, postToChat: true,
+      expectedCardId, postToChat: true, exportResolution: existing.exportResolution,
     }) };
   }
   return startAutonomousVideoJob({
@@ -761,6 +770,7 @@ export async function retryAutonomousVideoJob(jobId: string, expectedCardId?: st
     referencePath: existing.referencePath,
     referenceUrl: existing.referenceUrl,
     cardId: existing.cardId,
+    exportResolution: existing.exportResolution,
   });
 }
 
@@ -772,6 +782,7 @@ export function reviseAutonomousVideoJob(
     referencePath?: string;
     postToChat?: boolean;
     handoffFromDirector?: boolean;
+    exportResolution?: ExportResolution;
     expectedCardId?: string;
   }
 ): VideoJob {
@@ -799,6 +810,8 @@ export function reviseAutonomousVideoJob(
     version: nextVersion,
     outputVersion: j.outputVideoPath ? j.outputVersion ?? priorVersion : undefined,
     revisionBrief: revisionPrompt,
+    exportResolution: extra?.exportResolution ?? requestedExportResolution(revisionPrompt) ??
+      j.exportResolution ?? requestedExportResolution(j.prompt) ?? defaultExportResolution,
     referenceUrl: extra?.referenceUrl || j.referenceUrl,
     referencePath: extra?.referencePath || j.referencePath,
     error: undefined,
@@ -877,6 +890,7 @@ function launchVideoAttempt(params: {
   previousOutput?: string;
 }) {
   const { job, workDir, worker, previousWorkDir, previousOutput } = params;
+  const exportResolution = job.exportResolution ?? defaultExportResolution;
   prepareVideoJob(job.id, async () => {
     let referencePath = job.referencePath;
     if (params.downloadUrl) {
@@ -899,6 +913,7 @@ function launchVideoAttempt(params: {
     spawnVideoWorker({
       jobId: job.id,
       version: job.version,
+      exportResolution,
       workDir,
       promptText: buildAutonomousEditorPrompt({
         prompt: params.prompt,
@@ -908,6 +923,7 @@ function launchVideoAttempt(params: {
         workDir,
         previousWorkDir,
         previousOutput,
+        exportResolution,
       }),
       outputFilePath,
       inputs: collectInputs([...job.footagePaths, referencePath, previousWorkDir, previousOutput]),

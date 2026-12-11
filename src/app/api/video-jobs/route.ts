@@ -1,3 +1,4 @@
+import { isExportResolution } from "@/lib/export-resolution";
 import { NextRequest, NextResponse } from "next/server";
 import { redactVideoJob } from "@/lib/redact";
 import { scrubCurrentSecrets } from "@/lib/server-redact";
@@ -30,7 +31,13 @@ export async function POST(req: NextRequest) {
       referenceUrl?: string;
       cardId?: string;
       postToChat?: boolean;
+      exportResolution?: unknown;
     };
+
+    const { exportResolution } = body;
+    if (exportResolution !== undefined && !isExportResolution(exportResolution)) {
+      return NextResponse.json({ error: "Choose a supported export resolution." }, { status: 400 });
+    }
 
     const action = body.action || "create";
     const db = readDb();
@@ -69,6 +76,7 @@ export async function POST(req: NextRequest) {
       );
       const job = reviseAutonomousVideoJob(body.jobId, body.prompt.trim(), {
         expectedCardId: body.cardId,
+        exportResolution,
         referenceUrl: body.referenceUrl || urlMatch?.[0],
         referencePath: body.referencePath ? resolveSafeFile(body.referencePath, ["video"]) : undefined,
         postToChat: body.postToChat,
@@ -97,6 +105,7 @@ export async function POST(req: NextRequest) {
 
     const res = await startAutonomousVideoJob({
       prompt: body.prompt.trim(),
+      exportResolution,
       footagePaths,
       referencePath,
       referenceUrl: body.referenceUrl,
