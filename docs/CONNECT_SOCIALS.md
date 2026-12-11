@@ -67,5 +67,5 @@ TikTok requires a developer Sandbox app for personal local dashboards.
 ## 7. Uploading Videos from the Publish Tab
 
 - **Direct to TikTok Drafts**: Add the **Content Posting API** product and `video.upload` scope to your TikTok Sandbox app, reconnect TikTok in **Plugins**, then click **Send MP4 to TikTok Drafts** in **Publish**.
-- **Direct Instagram Reels**: Install `cloudflared` once (`brew install cloudflared`), attach a local `.mp4` in **Publish**, and click **Publish MP4 to Instagram Reels**. The app opens a temporary HTTPS link for the selected video so Instagram can fetch it. Keep the link private while the tunnel is active.
+- **Direct Instagram Reels**: Install `cloudflared` once (`brew install cloudflared` on Mac, `winget install Cloudflare.cloudflared` on Windows, Cloudflare's packages on Linux), attach a local `.mp4` in **Publish**, and click **Publish MP4 to Instagram Reels**. The app opens a temporary HTTPS link for the selected video so Instagram can fetch it. Keep the link private while the tunnel is active.
 

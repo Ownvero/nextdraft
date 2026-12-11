@@ -103,19 +103,19 @@ export default function VideoStudioTab({
         }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Finder picker failed");
+      if (!res.ok) throw new Error(json.error || "File picker failed");
       if (json.canceled) return;
       setPathInput(json.filePath);
       setDetectedSegments(json.segments || []);
       setEstimatedRemoved(json.estimatedRemoved ?? 0);
       await onRefresh();
       onToast(
-        `Linked from Mac (${formatSec(json.videoMeta?.duration)}, ${formatBytes(
+        `Linked from your computer (${formatSec(json.videoMeta?.duration)}, ${formatBytes(
           json.videoMeta?.sizeBytes
         )}) - zero copy!`
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Finder picker failed");
+      setError(err instanceof Error ? err.message : "File picker failed");
     } finally {
       setPickingFinder(false);
     }
@@ -182,7 +182,7 @@ export default function VideoStudioTab({
     if (!card) return;
     const input = (pathInput || card.footagePath || "").trim();
     if (!input) {
-      setError("Upload a video or paste a local Mac path first.");
+      setError("Upload a video or paste a local file path first.");
       return;
     }
     setRendering(true);
@@ -348,11 +348,11 @@ export default function VideoStudioTab({
             {pickingFinder ? (
               <>
                 <RefreshCw className="h-4 w-4 animate-spin" /> Waiting for
-                Finder...
+                file picker...
               </>
             ) : (
               <>
-                <FolderOpen className="h-4 w-4" /> Pick Video From Mac Finder
+                <FolderOpen className="h-4 w-4" /> Pick Video From Your Computer
                 (Instant · Any Size)
               </>
             )}
@@ -407,7 +407,7 @@ export default function VideoStudioTab({
 
           <div>
             <label className="mb-1 block text-[11px] text-zinc-400">
-              Or link an existing local Mac file path (instant, no copy):
+              Or link an existing local file path (instant, no copy):
             </label>
             <div className="flex gap-1.5">
               <div className="flex flex-1 items-center gap-1.5 rounded-lg border border-zinc-800 bg-[#09090b] px-2.5 py-1.5">

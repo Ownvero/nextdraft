@@ -2,6 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import crypto from "node:crypto";
+import { appDataDir } from "./platform";
 import type {
   AgentRole,
   BrainFile,
@@ -14,21 +15,25 @@ import type {
 
 const DATA_DIR = path.join(process.cwd(), "data");
 const DB_PATH = path.join(DATA_DIR, "db.json");
-const BACKUP_DIR = path.join(
-  os.homedir(),
-  "Library",
-  "Application Support",
-  "Nextdraft"
-);
+const BACKUP_DIR = appDataDir("Nextdraft");
 const BACKUP_DB_PATH = path.join(BACKUP_DIR, "db.backup.json");
 // Pre-rebrand (AskLibz) backup location, read only as a fallback.
-const LEGACY_BACKUP_DB_PATH = path.join(
-  os.homedir(),
-  "Library",
-  "Application Support",
-  "AskLibz",
-  "db.backup.json"
-);
+const LEGACY_BACKUP_DB_PATHS = [
+  path.join(appDataDir("AskLibz"), "db.backup.json"),
+  // Before Windows/Linux support every OS used the macOS location.
+  ...(process.platform === "darwin"
+    ? []
+    : ["Nextdraft", "AskLibz"].map((name) =>
+        path.join(os.homedir(), "Library", "Application Support", name, "db.backup.json"))),
+];
+
+function readAnyBackup(): DatabaseState | null {
+  for (const file of [BACKUP_DB_PATH, ...LEGACY_BACKUP_DB_PATHS]) {
+    const db = tryReadJsonDb(file);
+    if (db) return db;
+  }
+  return null;
+}
 const LEGACY_STUDIO_NAMES = new Set(["AskLibz", "AskLibz Studio"]);
 const BRAIN_DIR = path.join(DATA_DIR, "brain");
 const BRAIN_TEMPLATES_DIR = path.join(DATA_DIR, "brain-templates");
@@ -277,7 +282,7 @@ export function readDb(): DatabaseState {
     // Keep the damaged file for manual recovery, then fall back to a backup.
     const saved = quarantine(DB_PATH);
     const recovered =
-      tryReadJsonDb(BACKUP_DB_PATH) ?? tryReadJsonDb(LEGACY_BACKUP_DB_PATH);
+      readAnyBackup();
     if (recovered) {
       writeDb(recovered, { skipBackup: true });
       return recovered;
@@ -292,7 +297,7 @@ export function readDb(): DatabaseState {
 
   // Missing: fresh clone, re-clone or moved folder. Restore from the backup if any.
   const restored =
-    tryReadJsonDb(BACKUP_DB_PATH) ?? tryReadJsonDb(LEGACY_BACKUP_DB_PATH);
+    readAnyBackup();
   if (restored) {
     writeDb(restored, { skipBackup: true });
     return restored;

@@ -1,8 +1,6 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { callLlm } from "./llm";
 import { inspectVideoUrl } from "./video-inspector";
 import {
@@ -14,34 +12,17 @@ import {
   writeDb,
 } from "./store";
 import type { ContentCard, RankedHook } from "./types";
+import { childEnv, execTool } from "./platform";
 
-const execFileAsync = promisify(execFile);
 
-const EXTENDED_PATH = [
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  process.env.HOME ? `${process.env.HOME}/.local/bin` : "",
-  process.env.PATH || "",
-]
-  .filter(Boolean)
-  .join(":");
 
-const EXEC_ENV = { ...process.env, PATH: EXTENDED_PATH };
+const EXEC_ENV = childEnv({}, { inherit: true });
 
 const WHISPER_MODEL_CANDIDATES = [
-  process.env.HOME
-    ? path.join(
-        process.env.HOME,
-        ".cache/hyperframes/whisper/models/ggml-small.en.bin"
-      )
-    : "",
-  process.env.HOME
-    ? path.join(process.env.HOME, ".cache/whisper/ggml-small.en.bin")
-    : "",
-  process.env.HOME
-    ? path.join(process.env.HOME, ".cache/whisper/ggml-base.en.bin")
-    : "",
-].filter(Boolean);
+  path.join(os.homedir(), ".cache", "hyperframes", "whisper", "models", "ggml-small.en.bin"),
+  path.join(os.homedir(), ".cache", "whisper", "ggml-small.en.bin"),
+  path.join(os.homedir(), ".cache", "whisper", "ggml-base.en.bin"),
+];
 
 export interface ExtractedUrlVideo {
   title: string;
@@ -58,7 +39,7 @@ export async function extractVideoTranscriptFromUrl(
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "creator-hq-url-"));
   try {
     // 1. Fetch metadata via yt-dlp
-    const { stdout: metaOut } = await execFileAsync(
+    const { stdout: metaOut } = await execTool(
       "yt-dlp",
       ["--dump-json", "--no-warnings", "--no-playlist", url],
       { env: EXEC_ENV, timeout: 30_000, maxBuffer: 6 * 1024 * 1024 }
@@ -77,7 +58,7 @@ export async function extractVideoTranscriptFromUrl(
     const modelPath = WHISPER_MODEL_CANDIDATES.find((p) => fs.existsSync(p));
     if (modelPath) {
       const audioTemplate = path.join(workDir, "audio.%(ext)s");
-      await execFileAsync(
+      await execTool(
         "yt-dlp",
         [
           "-f",
@@ -97,7 +78,7 @@ export async function extractVideoTranscriptFromUrl(
 
       if (audioFile) {
         const wavPath = path.join(workDir, "audio_16k.wav");
-        await execFileAsync(
+        await execTool(
           "ffmpeg",
           [
             "-y",
@@ -116,7 +97,7 @@ export async function extractVideoTranscriptFromUrl(
           { env: EXEC_ENV, timeout: 45_000 }
         );
 
-        const { stdout: whisperOut } = await execFileAsync(
+        const { stdout: whisperOut } = await execTool(
           "whisper-cli",
           ["-m", modelPath, "-nt", wavPath],
           { env: EXEC_ENV, timeout: 120_000, maxBuffer: 4 * 1024 * 1024 }

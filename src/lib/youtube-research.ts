@@ -1,16 +1,6 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
+import { childEnv, execTool } from "./platform";
 
-const execFileAsync = promisify(execFile);
 
-const EXTENDED_PATH = [
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  process.env.HOME ? `${process.env.HOME}/.local/bin` : "",
-  process.env.PATH || "",
-]
-  .filter(Boolean)
-  .join(":");
 
 export interface LiveYouTubeResult {
   title: string;
@@ -39,11 +29,11 @@ async function runYtSearch(
   bucket: LiveYouTubeResult["bucket"]
 ): Promise<LiveYouTubeResult[]> {
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execTool(
       "yt-dlp",
       ["--flat-playlist", "--dump-json", "--no-warnings", spec],
       {
-        env: { ...process.env, PATH: EXTENDED_PATH },
+        env: childEnv({}, { inherit: true }),
         timeout: 15_000,
         maxBuffer: 4 * 1024 * 1024,
       }

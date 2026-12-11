@@ -6,6 +6,8 @@
     "dev": "node scripts/print-signin.mjs && next dev -H 127.0.0.1 -p 3000",
     "build": "next build",
     "start": "node scripts/print-signin.mjs && next start -H 127.0.0.1 -p 3000",
+    "app": "node scripts/launch.mjs",
+    "setup": "node scripts/setup.mjs",
     "test": "vitest run",
     "typecheck": "tsc --noEmit -p .",
     "signin": "node scripts/print-signin.mjs --show",

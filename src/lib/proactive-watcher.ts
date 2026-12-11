@@ -1,20 +1,12 @@
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import path from "node:path";
-import { promisify } from "node:util";
 import { callLlm } from "./llm";
 import { scrubSecretsFromText } from "./redact";
 import { addLead, makeId, readBrainFiles, readDb, writeDb } from "./store";
 import type { AlertReplyOption, ProactiveAlert } from "./types";
+import { childEnv, execTool, pythonInstallHint, resolvePython } from "./platform";
 
-const execFileAsync = promisify(execFile);
 
-const EXTENDED_PATH = [
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  process.env.PATH || "",
-]
-  .filter(Boolean)
-  .join(":");
 
 interface RawGmailMessage {
   messageId: string;
@@ -93,9 +85,15 @@ function looksLikeBrandPartnership(email: RawGmailMessage): boolean {
 function runPythonGmail(payload: Record<string, unknown> & { gmailAppPassword: string }): Promise<Record<string, unknown>> {
   const scriptPath = path.join(process.cwd(), "scripts", "gmail_watcher.py");
   return new Promise<Record<string, unknown>>((resolve, reject) => {
-    const child = spawn("python3", [scriptPath], {
+    const python = resolvePython();
+    if (!python) {
+      reject(new Error(`Python 3 is needed for the Gmail watcher: ${pythonInstallHint()}.`));
+      return;
+    }
+    const child = spawn(python.command, [...python.args, scriptPath], {
       stdio: ["pipe", "pipe", "pipe"],
-      env: { PATH: EXTENDED_PATH, LANG: process.env.LANG ?? "en_US.UTF-8", NODE_ENV: "production" },
+      windowsHide: true,
+      env: childEnv({ NODE_ENV: "production", PYTHONIOENCODING: "utf-8" }),
     });
     let stdout = "";
     let stderr = "";
@@ -130,16 +128,39 @@ function runPythonGmail(payload: Record<string, unknown> & { gmailAppPassword: s
   });
 }
 
-export async function sendMacNotification(title: string, body: string) {
+/**
+ * Desktop notification. Text is passed through environment variables, never
+ * spliced into a script, because it comes from untrusted email subjects.
+ */
+export async function sendDesktopNotification(title: string, body: string) {
   const safeTitle = title.replace(/["\\]/g, "").slice(0, 80);
   const safeBody = body.replace(/["\\]/g, "").replace(/\s+/g, " ").slice(0, 180);
   try {
-    await execFileAsync("osascript", [
-      "-e",
-      `display notification "${safeBody}" with title "${safeTitle}" sound name "Glass"`,
-    ]);
+    if (process.platform === "darwin") {
+      await execTool("osascript", [
+        "-e",
+        `display notification "${safeBody}" with title "${safeTitle}" sound name "Glass"`,
+      ]);
+    } else if (process.platform === "win32") {
+      const script = [
+        "Add-Type -AssemblyName System.Windows.Forms",
+        "Add-Type -AssemblyName System.Drawing",
+        "$n = New-Object System.Windows.Forms.NotifyIcon",
+        "$n.Icon = [System.Drawing.SystemIcons]::Information",
+        "$n.Visible = $true",
+        "$n.ShowBalloonTip(8000, $env:ND_TITLE, $env:ND_BODY, 'Info')",
+        "Start-Sleep -Seconds 9",
+        "$n.Dispose()",
+      ].join("; ");
+      await execTool("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], {
+        env: childEnv({ ND_TITLE: safeTitle, ND_BODY: safeBody }),
+        timeout: 20_000,
+      });
+    } else {
+      await execTool("notify-send", ["--app-name=Nextdraft", "--", safeTitle, safeBody], { timeout: 5_000 });
+    }
   } catch {
-    // Non-fatal if macOS notifications are restricted
+    // Non-fatal if notifications are unavailable or restricted
   }
 }
 
@@ -304,7 +325,7 @@ export async function triagePartnershipEmail(
   // Fire proactive Mac + Telegram alerts immediately!
   const cfg = db.settings.proactive;
   if (cfg.macNotifications) {
-    await sendMacNotification(
+    await sendDesktopNotification(
       `${studioName} - ${alert.title}`,
       `${alert.summary} Open Studio to pick a 1-click reply.`
     );
@@ -375,7 +396,7 @@ export async function checkProactiveFollowUps(): Promise<ProactiveAlert[]> {
   if (created.length > 0) {
     writeDb(db);
     if (db.settings.proactive.macNotifications) {
-      await sendMacNotification(
+      await sendDesktopNotification(
         `${studioName} - ${created[0].title}`,
         created[0].summary
       );

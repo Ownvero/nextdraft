@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
-import fs from "node:fs";
 import path from "node:path";
+import { childEnv, findExecutable, installHint } from "./platform";
 
 // Shares ONE approved media file with an external service (Instagram's
 // servers fetch Reels by URL). A dedicated process serves only that file on
@@ -9,12 +9,6 @@ import path from "node:path";
 // process, never at the studio on port 3000. Everything is torn down on
 // success, failure, timeout or studio shutdown.
 
-const EXTENDED_PATH = [
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  "/usr/bin",
-  "/bin",
-].join(":");
 
 const live = new Set<ChildProcess>();
 let exitHookInstalled = false;
@@ -52,14 +46,11 @@ function kill(child: ChildProcess | undefined) {
 }
 
 function findCloudflared(): string {
-  for (const c of ["/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"]) {
-    if (fs.existsSync(c)) return c;
-  }
-  return "cloudflared";
+  return findExecutable("cloudflared") ?? "cloudflared";
 }
 
 const NOT_INSTALLED =
-  'cloudflared is not installed. Run "brew install cloudflared" once to publish local MP4s to Instagram.';
+  `cloudflared is not installed. Install it once (${installHint("cloudflared")}) to publish local MP4s to Instagram.`;
 
 function startShareServer(
   filePath: string,
@@ -70,7 +61,8 @@ function startShareServer(
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [script], {
       // Minimal environment: no API keys or studio secrets reach this process.
-      env: { PATH: EXTENDED_PATH, NODE_ENV: "production" } as NodeJS.ProcessEnv,
+      env: childEnv({ NODE_ENV: "production" }),
+      windowsHide: true,
       stdio: ["pipe", "pipe", "pipe"],
     });
     track(child);
@@ -116,7 +108,7 @@ function startTunnel(port: number): Promise<{ child: ChildProcess; url: string }
       child = spawn(
         findCloudflared(),
         ["tunnel", "--no-autoupdate", "--url", `http://127.0.0.1:${port}`],
-        { env: { PATH: EXTENDED_PATH, HOME: process.env.HOME ?? "", NODE_ENV: "production" } as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] }
+        { env: childEnv({ NODE_ENV: "production" }), stdio: ["ignore", "pipe", "pipe"], windowsHide: true }
       );
     } catch {
       reject(new Error(NOT_INSTALLED));

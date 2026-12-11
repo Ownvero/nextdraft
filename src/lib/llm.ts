@@ -1,21 +1,12 @@
-import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AgentRole, ProviderId, SettingsConfig } from "./types";
 import { createSecretScrubber } from "./redact";
 import { signalProcessGroup, stopProcessGroup } from "./cli-process-group";
+import { childEnv, spawnTool, TOOL_DIRS } from "./platform";
 import { getTodaySpendUsd, makeId, readDb, writeDb } from "./store";
 
-const EXTENDED_PATH = [
-  process.env.HOME ? `${process.env.HOME}/.local/bin` : "",
-  process.env.HOME ? `${process.env.HOME}/.npm-global/bin` : "",
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  ...(process.env.PATH || "").split(path.delimiter),
-]
-  .filter((location) => path.isAbsolute(location))
-  .join(path.delimiter);
 
 async function runCliProcess(
   bin: string,
@@ -34,20 +25,20 @@ async function runCliProcess(
   }
 
   return new Promise((resolve, reject) => {
-    const child = spawn(bin, cliArgs, {
-      cwd: workDir,
-      // CLI diagnostics can contain opaque subscription credentials.
-      stdio: ["ignore", "pipe", "ignore"],
-      detached: process.platform !== "win32",
-      env: {
-        PATH: EXTENDED_PATH,
-        HOME: process.env.HOME ?? "",
-        USER: process.env.USER ?? "",
-        LANG: process.env.LANG ?? "en_US.UTF-8",
-        TMPDIR: workDir,
-        NODE_ENV: "production",
-      },
-    });
+    let child: ReturnType<typeof spawnTool>;
+    try {
+      child = spawnTool(bin, cliArgs, {
+        cwd: workDir,
+        // CLI diagnostics can contain opaque subscription credentials.
+        stdio: ["ignore", "pipe", "ignore"],
+        detached: process.platform !== "win32",
+        env: childEnv({ TMPDIR: workDir, NODE_ENV: "production" }),
+      });
+    } catch (err) {
+      cleanup();
+      reject(err);
+      return;
+    }
 
     let stdout = "";
     const timer = setTimeout(() => {
@@ -56,7 +47,7 @@ async function runCliProcess(
     }, timeoutMs);
     timer.unref();
 
-    child.stdout.on("data", (chunk: Buffer) => {
+    child.stdout!.on("data", (chunk: Buffer) => {
       stdout += chunk.toString("utf-8");
       if (stdout.length > 2 * 1024 * 1024) {
         stopProcessGroup(child);
@@ -589,7 +580,7 @@ async function callCodexCli(
     !model.includes("gemini") &&
     !model.includes("claude");
   const args = (workDir: string) => {
-    const readPaths = new Set([workDir, ...EXTENDED_PATH.split(path.delimiter).filter(Boolean)]);
+    const readPaths = new Set([workDir, ...TOOL_DIRS]);
     const readRules = Array.from(readPaths, (file) => `${JSON.stringify(file)}="read"`).join(",");
     const flags = [
       "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--strict-config",

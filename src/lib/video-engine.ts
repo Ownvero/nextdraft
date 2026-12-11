@@ -1,23 +1,14 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { verifyRenderedVideo } from "./render-integrity";
 import { defaultExportResolution, selectExportCanvas, type ExportResolution } from "./export-resolution";
 import type { RenderStats, SpeechSegment, VideoMeta } from "./types";
+import { childEnv, execTool } from "./platform";
 
-const execFileAsync = promisify(execFile);
 
-const EXTENDED_PATH = [
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  process.env.HOME ? `${process.env.HOME}/.local/bin` : "",
-  process.env.PATH || "",
-]
-  .filter(Boolean)
-  .join(":");
 
-const EXEC_ENV = { ...process.env, PATH: EXTENDED_PATH };
+const EXEC_ENV = childEnv({}, { inherit: true });
 
 export const MEDIA_ROOT = path.join(process.cwd(), "data", "media");
 export const RAW_DIR = path.join(MEDIA_ROOT, "raw");
@@ -25,19 +16,10 @@ export const RENDERS_DIR = path.join(MEDIA_ROOT, "renders");
 export const EXPORTS_DIR = path.join(MEDIA_ROOT, "exports");
 
 const WHISPER_MODEL_CANDIDATES = [
-  process.env.HOME
-    ? path.join(
-        process.env.HOME,
-        ".cache/hyperframes/whisper/models/ggml-small.en.bin"
-      )
-    : "",
-  process.env.HOME
-    ? path.join(process.env.HOME, ".cache/whisper/ggml-small.en.bin")
-    : "",
-  process.env.HOME
-    ? path.join(process.env.HOME, ".cache/whisper/ggml-base.en.bin")
-    : "",
-].filter(Boolean);
+  path.join(os.homedir(), ".cache", "hyperframes", "whisper", "models", "ggml-small.en.bin"),
+  path.join(os.homedir(), ".cache", "whisper", "ggml-small.en.bin"),
+  path.join(os.homedir(), ".cache", "whisper", "ggml-base.en.bin"),
+];
 
 export function ensureMediaDirs() {
   for (const dir of [MEDIA_ROOT, RAW_DIR, RENDERS_DIR, EXPORTS_DIR]) {
@@ -94,7 +76,7 @@ export async function probeVideo(filePath: string): Promise<VideoMeta> {
     throw new Error(`Video file not found: ${filePath}`);
   }
   const stat = fs.statSync(filePath);
-  const { stdout } = await execFileAsync(
+  const { stdout } = await execTool(
     "ffprobe",
     [
       "-v",
@@ -148,7 +130,7 @@ export async function detectSpeechSegments(
     return [{ start: 0, end: Math.max(0.1, meta.duration) }];
   }
 
-  const { stderr } = await execFileAsync(
+  const { stderr } = await execTool(
     "ffmpeg",
     [
       "-i",
@@ -326,7 +308,7 @@ async function transcribeWithWhisper(
 
   const wavPath = `${outPrefix}.16k.wav`;
   try {
-    await execFileAsync(
+    await execTool(
       "ffmpeg",
       [
         "-y",
@@ -344,7 +326,7 @@ async function transcribeWithWhisper(
       { env: EXEC_ENV, timeout: 60_000 }
     );
 
-    await execFileAsync(
+    await execTool(
       "whisper-cli",
       [
         "-m",
@@ -388,7 +370,7 @@ async function ensureCaptionBinary(): Promise<string> {
       return binPath;
     }
   }
-  await execFileAsync("swiftc", ["-O", srcPath, "-o", binPath], {
+  await execTool("swiftc", ["-O", srcPath, "-o", binPath], {
     env: EXEC_ENV,
     timeout: 60_000,
   });
@@ -411,7 +393,16 @@ async function burnCaptionsOntoVideo(
 
   // Cap overlays to keep FFmpeg filtergraph lean and fast (up to 60 cues)
   const limitedCues = cues.slice(0, 60).map((c, i) => ({ ...c, index: i }));
-  const binPath = await ensureCaptionBinary();
+  // The AppKit renderer only exists on macOS with Swift installed; elsewhere
+  // FFmpeg's libass draws the same three styles from an ASS subtitle file.
+  let binPath: string | null = null;
+  if (process.platform === "darwin") {
+    binPath = await ensureCaptionBinary().catch(() => null);
+  }
+  if (!binPath) {
+    await burnCaptionsWithAss(inputVideo, outputVideo, limitedCues, width, height, style, workDir);
+    return;
+  }
   const pngDir = path.join(workDir, "caption_pngs");
   const jobPath = path.join(workDir, "caption_job.json");
 
@@ -427,7 +418,7 @@ async function burnCaptionsOntoVideo(
     "utf-8"
   );
 
-  await execFileAsync(binPath, [jobPath], {
+  await execTool(binPath, [jobPath], {
     env: EXEC_ENV,
     timeout: 60_000,
   });
@@ -473,11 +464,94 @@ async function burnCaptionsOntoVideo(
     outputVideo
   );
 
-  await execFileAsync("ffmpeg", ffmpegArgs, {
+  await execTool("ffmpeg", ffmpegArgs, {
     env: EXEC_ENV,
     timeout: 45 * 60_000,
     maxBuffer: 8 * 1024 * 1024,
   });
+}
+
+function assTime(seconds: number): string {
+  const cs = Math.max(0, Math.round(seconds * 100));
+  const h = Math.floor(cs / 360000);
+  const m = Math.floor((cs % 360000) / 6000);
+  const sec = Math.floor((cs % 6000) / 100);
+  return `${h}:${String(m).padStart(2, "0")}:${String(sec).padStart(2, "0")}.${String(cs % 100).padStart(2, "0")}`;
+}
+
+/** ASS subtitles matching the AppKit caption styles (bottom-centred, uppercase). */
+export function buildAssSubtitles(
+  cues: { start: number; end: number; text: string }[],
+  width: number,
+  height: number,
+  style: RenderOptions["captionStyle"],
+): string {
+  const vertical = height > width;
+  const fontSize = Math.round(vertical ? Math.max(46, width * 0.058) : Math.max(42, height * 0.056));
+  const marginV = Math.round(vertical ? height * 0.19 : height * 0.1);
+  const marginH = Math.round(width * 0.08);
+  // Colours are &HAABBGGRR; AA is transparency (00 = opaque).
+  const look =
+    style === "creator-indigo"
+      ? { primary: "&H00FFFFFF", outline: "&H14F26663", border: 3, outlineSize: 14, shadow: 0 }
+      : style === "clean-white"
+        ? { primary: "&H00FFFFFF", outline: "&H470D0D0D", border: 3, outlineSize: 14, shadow: 0 }
+        : { primary: "&H001FDEFF", outline: "&H00000000", border: 1, outlineSize: 4, shadow: 3 };
+  const header = [
+    "[Script Info]",
+    "ScriptType: v4.00+",
+    `PlayResX: ${width}`,
+    `PlayResY: ${height}`,
+    "WrapStyle: 0",
+    "ScaledBorderAndShadow: yes",
+    "",
+    "[V4+ Styles]",
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+    `Style: Caption,Arial,${fontSize},${look.primary},&H000000FF,${look.outline},&H80000000,-1,0,0,0,100,100,0,0,${look.border},${look.outlineSize},${look.shadow},2,${marginH},${marginH},${marginV},1`,
+    "",
+    "[Events]",
+    "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
+  ];
+  const events = cues.map((cue) => {
+    // Braces start ASS override tags and backslashes escapes: drop them.
+    const text = cue.text.trim().toUpperCase().replace(/[{}\\]/g, "").replace(/\s*\r?\n\s*/g, "\\N");
+    return `Dialogue: 0,${assTime(cue.start)},${assTime(cue.end)},Caption,,0,0,0,,${text}`;
+  });
+  return [...header, ...events, ""].join("\n");
+}
+
+async function burnCaptionsWithAss(
+  inputVideo: string,
+  outputVideo: string,
+  cues: CaptionCue[],
+  width: number,
+  height: number,
+  style: RenderOptions["captionStyle"],
+  workDir: string,
+): Promise<void> {
+  fs.writeFileSync(path.join(workDir, "captions.ass"), buildAssSubtitles(cues, width, height, style), "utf-8");
+  try {
+    // Relative filename (cwd = workDir) avoids filtergraph escaping of
+    // Windows drive letters and unusual characters in paths.
+    await execTool(
+      "ffmpeg",
+      [
+        "-y", "-i", inputVideo,
+        "-vf", "subtitles=filename=captions.ass",
+        "-map", "0:v", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "20", "-pix_fmt", "yuv420p",
+        "-c:a", "copy", "-movflags", "+faststart",
+        outputVideo,
+      ],
+      { cwd: workDir, env: EXEC_ENV, timeout: 45 * 60_000, maxBuffer: 8 * 1024 * 1024 },
+    );
+  } catch (err) {
+    const stderr = String((err as { stderr?: unknown }).stderr ?? "");
+    if (/No such filter: 'subtitles'|Filter not found/i.test(stderr)) {
+      throw new Error("Your FFmpeg build has no subtitle support (libass). Install a full FFmpeg build to burn captions.");
+    }
+    throw err;
+  }
 }
 
 function escapeXml(str: string): string {
@@ -749,7 +823,7 @@ async function renderEditInDirectory(opts: RenderOptions, outputDir: string): Pr
   }
   cutArgs.push("-movflags", "+faststart", baseCutPath);
 
-  await execFileAsync("ffmpeg", cutArgs, {
+  await execTool("ffmpeg", cutArgs, {
     env: EXEC_ENV,
     timeout: 45 * 60_000,
     maxBuffer: 8 * 1024 * 1024,

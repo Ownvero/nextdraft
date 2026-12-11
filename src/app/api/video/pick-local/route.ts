@@ -1,102 +1,177 @@
-import { execFile } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
-
-const execFileAsync = promisify(execFile);
+import { childEnv, execTool, findExecutable } from "../../../../lib/platform";
 
 export const dynamic = "force-dynamic";
+
+type PickMode = "file" | "files" | "folder";
+
+const VIDEO_EXTS = ["mp4", "mov", "m4v", "mkv", "webm"];
+const MEDIA_EXTS = [...VIDEO_EXTS, "jpg", "jpeg", "png", "heic", "webp", "mp3", "wav", "m4a", "aac"];
+const PICK_TIMEOUT_MS = 5 * 60_000;
+
+class PickerUnavailableError extends Error {}
+
+function isCancel(err: unknown): boolean {
+  const e = err as { code?: unknown; message?: string };
+  // osascript reports -128 on Cancel; zenity and kdialog exit with 1.
+  if (process.platform === "darwin") return /-128|User canceled/i.test(e?.message ?? "");
+  return e?.code === 1;
+}
+
+async function pickMac(mode: PickMode, prompt: string): Promise<string> {
+  let script = "";
+  if (mode === "folder") {
+    script = `
+      tell application "System Events" to activate
+      set chosenFolder to choose folder with prompt "${prompt}"
+      return POSIX path of chosenFolder
+    `;
+  } else if (mode === "files") {
+    script = `
+      tell application "System Events" to activate
+      set chosenFiles to choose file with prompt "${prompt}" of type {"public.movie", "mp4", "mov", "m4v", "mkv", "webm", "public.image", "public.audio"} with multiple selections allowed
+      set outList to {}
+      repeat with f in chosenFiles
+        set end of outList to POSIX path of f
+      end repeat
+      set AppleScript's text item delimiters to linefeed
+      return outList as text
+    `;
+  } else {
+    script = `
+      tell application "System Events" to activate
+      set chosenFile to choose file with prompt "${prompt}" of type {"public.movie", "mp4", "mov", "m4v", "mkv", "webm"}
+      return POSIX path of chosenFile
+    `;
+  }
+  const { stdout } = await execTool("osascript", ["-e", script], { timeout: PICK_TIMEOUT_MS });
+  return stdout;
+}
+
+async function pickWindows(mode: PickMode, prompt: string): Promise<string> {
+  const exts = mode === "files" ? MEDIA_EXTS : VIDEO_EXTS;
+  const filter = `${mode === "files" ? "Media" : "Video"}|${exts.map((e) => `*.${e}`).join(";")}|All files|*.*`;
+  // Title, mode and filter arrive as environment variables so nothing the
+  // browser sends is ever parsed as PowerShell.
+  const script = [
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+    "Add-Type -AssemblyName System.Windows.Forms",
+    "$owner = New-Object System.Windows.Forms.Form -Property @{ TopMost = $true; ShowInTaskbar = $false }",
+    "if ($env:ND_PICK_MODE -eq 'folder') {",
+    "  $d = New-Object System.Windows.Forms.FolderBrowserDialog",
+    "  $d.Description = $env:ND_PICK_TITLE; $d.ShowNewFolderButton = $false",
+    "  if ($d.ShowDialog($owner) -eq 'OK') { [Console]::Out.WriteLine($d.SelectedPath) }",
+    "} else {",
+    "  $d = New-Object System.Windows.Forms.OpenFileDialog",
+    "  $d.Title = $env:ND_PICK_TITLE; $d.Filter = $env:ND_PICK_FILTER",
+    "  $d.Multiselect = ($env:ND_PICK_MODE -eq 'files')",
+    "  if ($d.ShowDialog($owner) -eq 'OK') { $d.FileNames | ForEach-Object { [Console]::Out.WriteLine($_) } }",
+    "}",
+    "$owner.Dispose()",
+  ].join("\n");
+  const { stdout } = await execTool(
+    "powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+    {
+      timeout: PICK_TIMEOUT_MS,
+      env: childEnv({ ND_PICK_MODE: mode, ND_PICK_TITLE: prompt, ND_PICK_FILTER: filter }),
+    },
+  );
+  return stdout;
+}
+
+async function pickLinux(mode: PickMode, prompt: string): Promise<string> {
+  const exts = mode === "files" ? MEDIA_EXTS : VIDEO_EXTS;
+  const env = childEnv(
+    { DISPLAY: process.env.DISPLAY, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS },
+  );
+  if (findExecutable("zenity")) {
+    const args = ["--file-selection", `--title=${prompt}`];
+    if (mode === "folder") args.push("--directory");
+    else args.push(`--file-filter=${mode === "files" ? "Media" : "Video"} | ${exts.map((e) => `*.${e}`).join(" ")}`, "--file-filter=All files | *");
+    if (mode === "files") args.push("--multiple", "--separator=\n");
+    const { stdout } = await execTool("zenity", args, { timeout: PICK_TIMEOUT_MS, env });
+    return stdout;
+  }
+  if (findExecutable("kdialog")) {
+    const args = ["--title", prompt];
+    if (mode === "folder") args.push("--getexistingdirectory", os.homedir());
+    else {
+      args.push("--getopenfilename", os.homedir(), `${exts.map((e) => `*.${e}`).join(" ")}|Media`);
+      if (mode === "files") args.push("--multiple", "--separate-output");
+    }
+    const { stdout } = await execTool("kdialog", args, { timeout: PICK_TIMEOUT_MS, env });
+    return stdout;
+  }
+  throw new PickerUnavailableError(
+    "No file picker found. Install zenity (GNOME) or kdialog (KDE), or paste a local file or folder path instead.",
+  );
+}
+
+async function reveal(target: string) {
+  if (process.platform === "darwin") {
+    await execTool("open", ["-R", target], { timeout: 10_000 });
+  } else if (process.platform === "win32") {
+    // Explorer exits with code 1 even when it opened the window.
+    await execTool("explorer.exe", [`/select,${target}`], { timeout: 10_000 }).catch(() => {});
+  } else {
+    const folder = fs.statSync(target).isDirectory() ? target : path.dirname(target);
+    await execTool("xdg-open", [folder], { timeout: 10_000 });
+  }
+}
 
 export async function POST(req: NextRequest) {
   try {
     const body = (await req.json().catch(() => ({}))) as {
-      mode?: "file" | "files" | "folder";
+      mode?: PickMode;
       action?: "pick" | "reveal";
       path?: string;
       promptText?: string;
     };
 
-    if (process.platform !== "darwin") {
-      return NextResponse.json(
-        {
-          error:
-            "Native Finder picker requires macOS. Paste a local file or folder path directly instead.",
-        },
-        { status: 400 }
-      );
-    }
-
-    // Reveal a file or folder directly in Mac Finder (great for dragging into Premiere Pro!)
+    // Reveal a file or folder in Finder / Explorer / the file manager (handy for dragging into Premiere Pro).
     if (body.action === "reveal") {
       const target = body.path?.trim();
       if (!target || !path.isAbsolute(target) || !fs.existsSync(target)) {
-        return NextResponse.json({ error: "Path not found on Mac" }, { status: 404 });
+        return NextResponse.json({ error: "Path not found on this computer" }, { status: 404 });
       }
-      await execFileAsync("open", ["-R", target], { timeout: 10_000 });
+      await reveal(target);
       return NextResponse.json({ ok: true });
     }
 
-    const mode = body.mode || "file";
+    const mode: PickMode = body.mode === "files" || body.mode === "folder" ? body.mode : "file";
     const prompt = (
       body.promptText ||
-      (mode === "folder"
-        ? "Select a footage folder"
-        : "Select video file(s)")
+      (mode === "folder" ? "Select a footage folder" : "Select video file(s)")
     ).replace(/["\\]/g, "").slice(0, 120);
 
-    let script = "";
-    if (mode === "folder") {
-      script = `
-        tell application "System Events" to activate
-        set chosenFolder to choose folder with prompt "${prompt}"
-        return POSIX path of chosenFolder
-      `;
-    } else if (mode === "files") {
-      script = `
-        tell application "System Events" to activate
-        set chosenFiles to choose file with prompt "${prompt}" of type {"public.movie", "mp4", "mov", "m4v", "mkv", "webm", "public.image", "public.audio"} with multiple selections allowed
-        set outList to {}
-        repeat with f in chosenFiles
-          set end of outList to POSIX path of f
-        end repeat
-        set AppleScript's text item delimiters to linefeed
-        return outList as text
-      `;
-    } else {
-      script = `
-        tell application "System Events" to activate
-        set chosenFile to choose file with prompt "${prompt}" of type {"public.movie", "mp4", "mov", "m4v", "mkv", "webm"}
-        return POSIX path of chosenFile
-      `;
-    }
-
     try {
-      const { stdout } = await execFileAsync("osascript", ["-e", script], {
-        timeout: 120_000,
-      });
+      const stdout =
+        process.platform === "darwin"
+          ? await pickMac(mode, prompt)
+          : process.platform === "win32"
+            ? await pickWindows(mode, prompt)
+            : await pickLinux(mode, prompt);
       const paths = stdout
-        .split("\n")
+        .split(/\r?\n/)
         .map((s) => s.trim())
         .filter(Boolean);
       if (paths.length === 0) {
         return NextResponse.json({ canceled: true, paths: [] });
       }
-      return NextResponse.json({
-        canceled: false,
-        filePath: paths[0],
-        paths,
-      });
+      return NextResponse.json({ canceled: false, filePath: paths[0], paths });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : "";
-      if (msg.includes("-128") || msg.toLowerCase().includes("canceled")) {
-        return NextResponse.json({ canceled: true, paths: [] });
+      if (err instanceof PickerUnavailableError) {
+        return NextResponse.json({ error: err.message }, { status: 400 });
       }
+      if (isCancel(err)) return NextResponse.json({ canceled: true, paths: [] });
       throw err;
     }
   } catch (err) {
-    const message =
-      err instanceof Error ? err.message : "Could not open Finder dialog";
+    const message = err instanceof Error ? err.message : "Could not open the file picker";
     return NextResponse.json({ error: message }, { status: 500 });
   }
 }

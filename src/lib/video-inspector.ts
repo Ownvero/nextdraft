@@ -1,17 +1,7 @@
-import { execFile } from "node:child_process";
 import path from "node:path";
-import { promisify } from "node:util";
+import { childEnv, execTool } from "./platform";
 
-const execFileAsync = promisify(execFile);
 
-const EXTENDED_PATH = [
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  process.env.HOME ? `${process.env.HOME}/.local/bin` : "",
-  process.env.PATH || "",
-]
-  .filter(Boolean)
-  .join(":");
 
 export interface VideoInspectionResult {
   source: string;
@@ -58,8 +48,8 @@ export async function inspectVideoUrl(
 } | null> {
   const scriptPath = path.join(process.cwd(), "scripts", "inspect_video.py");
   try {
-    const { stdout } = await execFileAsync("python3", [scriptPath, url], {
-      env: { ...process.env, PATH: EXTENDED_PATH },
+    const { stdout } = await execTool("python3", [scriptPath, url], {
+      env: childEnv({}, { inherit: true }),
       timeout: 110_000,
       maxBuffer: 4 * 1024 * 1024,
     });

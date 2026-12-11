@@ -55,17 +55,17 @@ export default function VideoJobsTab({
         }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Finder failed");
+      if (!res.ok) throw new Error(json.error || "File picker failed");
       if (json.canceled) return;
       if (mode === "ref" && json.filePath) {
         setReferencePath(json.filePath);
         onToast(`Attached reference: ${baseName(json.filePath)}`);
       } else if (Array.isArray(json.paths) && json.paths.length > 0) {
         setFootagePaths((prev) => Array.from(new Set([...prev, ...json.paths])));
-        onToast(`Linked ${json.paths.length} item(s) from Finder`);
+        onToast(`Linked ${json.paths.length} item(s) from your computer`);
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : "Could not open Finder");
+      onToast(err instanceof Error ? err.message : "Could not open the file picker");
     } finally {
       setPicking(null);
     }
@@ -124,13 +124,13 @@ export default function VideoJobsTab({
             Cutter
           </h2>
           <p className="mt-1 text-xs text-secondary">
-            No sliders or timeline clicking. Link your footage or Mac folder, add
+            No sliders or timeline clicking. Link your footage or a folder, add
             an optional reference video, describe what you want, and Cutter
             builds and renders the finished MP4 for you.
           </p>
         </div>
 
-        {/* Mac Finder Pickers */}
+        {/* Native file pickers */}
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
@@ -139,7 +139,7 @@ export default function VideoJobsTab({
             className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-1.5 text-xs font-medium text-primary hover:bg-[var(--color-overlay-hover)] disabled:opacity-50"
           >
             <Film className="h-3.5 w-3.5" />
-            {picking === "files" ? "Opening Finder..." : "+ Pick Video / Clips"}
+            {picking === "files" ? "Opening picker..." : "+ Pick Video / Clips"}
           </button>
           <button
             type="button"
@@ -148,7 +148,7 @@ export default function VideoJobsTab({
             className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-400/10 px-3 py-1.5 text-xs font-medium text-amber-200 hover:bg-amber-400/20 disabled:opacity-50"
           >
             <FolderOpen className="h-3.5 w-3.5" />
-            {picking === "folder" ? "Opening Finder..." : "+ Link Mac Folder"}
+            {picking === "folder" ? "Opening picker..." : "+ Link Folder"}
           </button>
           <button
             type="button"
@@ -157,7 +157,7 @@ export default function VideoJobsTab({
             className="inline-flex items-center gap-1.5 rounded-lg border border-pink-400/35 bg-pink-400/10 px-3 py-1.5 text-xs font-medium text-[var(--color-text-pink)] hover:bg-pink-400/20 disabled:opacity-50"
           >
             <Sparkles className="h-3.5 w-3.5" />
-            {picking === "ref" ? "Opening Finder..." : "+ Pick Reference Video"}
+            {picking === "ref" ? "Opening picker..." : "+ Pick Reference Video"}
           </button>
         </div>
 
