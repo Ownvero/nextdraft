@@ -74,7 +74,8 @@ afterAll(() => {
   fs.rmSync(mocked.root, { force: true, recursive: true });
 });
 
-describe("Cutter video worker", () => {
+// Cutter is switched off on native Windows (no CLI sandbox); see the gate test below.
+describe.skipIf(process.platform === "win32")("Cutter video worker", () => {
   it("uses the saved Codex model and publishes the rendered MP4 on success", async () => {
     editor("codex-cli", "gpt-6.2-sol");
     const { job, replyMessage } = await startAutonomousVideoJob({ prompt: "Cut this.", cardId: "card" });
@@ -270,6 +271,13 @@ describe("Cutter video worker", () => {
     expect(() => reviseAutonomousVideoJob("job", "Change the cut.", { expectedCardId: "project-b" }))
       .toThrow("Video job not found.");
     await expect(retryAutonomousVideoJob("job", "project-b")).rejects.toThrow("Video job not found.");
+    expect(mocked.spawn).not.toHaveBeenCalled();
+  });
+});
+
+describe.runIf(process.platform === "win32")("Cutter on native Windows", () => {
+  it("refuses to start instead of running the agent unsandboxed", async () => {
+    await expect(startAutonomousVideoJob({ prompt: "Cut this.", cardId: "card" })).rejects.toThrow(/WSL2/);
     expect(mocked.spawn).not.toHaveBeenCalled();
   });
 });

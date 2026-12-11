@@ -116,10 +116,20 @@ it("preserves local data and restores previous code and dependencies when an upd
 
   const bin = path.join(tempDir, "bin");
   fs.mkdirSync(bin);
-  fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh
+  if (process.platform === "win32") {
+    // On Windows the updater runs npm's JS entry point (npm_execpath) directly.
+    const fakeNpm = path.join(bin, "npm-cli.js");
+    fs.writeFileSync(fakeNpm, `const fs = require("node:fs");
+fs.appendFileSync("data/install-attempts", process.argv.slice(2).join(" ") + "\\n");
+process.exit(fs.readFileSync("package-lock.json", "utf8").includes('"version":"1.0.0"') ? 0 : 1);
+`);
+    process.env.npm_execpath = fakeNpm;
+  } else {
+    fs.writeFileSync(path.join(bin, "npm"), `#!/bin/sh
 printf '%s\n' "$*" >> data/install-attempts
 grep -q '"version":"1.0.0"' package-lock.json
 `, { mode: 0o700 });
+  }
   process.env.PATH = `${bin}${path.delimiter}${originalPath}`;
 
   const response = await apply(incoming);

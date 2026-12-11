@@ -76,7 +76,8 @@ describe("findExecutable", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nd-bin-"));
     fs.writeFileSync(path.join(dir, "claude.cmd"), "@echo off\r\n");
     const found = findExecutable("claude", [dir], "win32", { PATHEXT: ".COM;.EXE;.BAT;.CMD" });
-    expect(found).toBe(path.win32.join(dir, "claude.cmd"));
+    // Windows paths are case-insensitive; PATHEXT supplies ".CMD".
+    expect(found?.toLowerCase()).toBe(path.win32.join(dir, "claude.cmd").toLowerCase());
     expect(findExecutable("missing", [dir], "win32", {})).toBeNull();
   });
 
