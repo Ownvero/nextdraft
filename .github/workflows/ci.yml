@@ -3,6 +3,8 @@ name: Verify Nextdraft
 on:
   pull_request:
     branches: [main]
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -14,8 +16,16 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
+    name: verify (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -25,13 +35,23 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
       - name: Install media test tools
+        if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - name: Install locked dependencies
         run: npm ci --ignore-scripts
-      - name: Verify
-        run: |
-          for script in setup.sh update.sh scripts/build-mac-app.sh; do bash -n "$script"; done
-          npm run typecheck
-          npm test
-          npm run build
-          npm audit --audit-level=high
+      - name: Check shell scripts
+        if: runner.os != 'Windows'
+        run: for script in setup.sh update.sh scripts/build-mac-app.sh; do bash -n "$script"; done
+      - name: Check Node scripts
+        run: for script in scripts/*.mjs; do node --check "$script"; done
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
+      - name: Build
+        run: npm run build
+      - name: Server smoke test
+        run: node scripts/ci-smoke.mjs
+      - name: Audit dependencies
+        if: runner.os == 'Linux'
+        run: npm audit --audit-level=high
