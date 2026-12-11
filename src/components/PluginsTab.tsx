@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Bell,
   CheckCircle2,
@@ -16,11 +16,13 @@ import {
   XLogo,
   YouTubeLogo,
 } from "./SocialIcons";
+import { rebaseSettings, settingsPatch } from "@/lib/settings-patch";
 import type { SettingsConfig } from "@/lib/types";
 
 interface PluginsTabProps {
   settings: SettingsConfig;
-  onSave: (next: SettingsConfig) => Promise<void>;
+  /** Receives only the changed fields. Resolves to false when saving failed. */
+  onSave: (patch: Partial<SettingsConfig>) => Promise<boolean>;
   onCheckGmail: () => Promise<void>;
   onSimulateAlert: () => Promise<void>;
   checkingInbox: boolean;
@@ -44,6 +46,13 @@ export default function PluginsTab({
   simulatingAlert,
 }: PluginsTabProps) {
   const [draft, setDraft] = useState<SettingsConfig>(settings);
+  const baseRef = useRef<SettingsConfig>(settings);
+  useEffect(() => {
+    const base = baseRef.current;
+    if (base === settings) return;
+    baseRef.current = settings;
+    setDraft((prev) => rebaseSettings(base, prev, settings));
+  }, [settings]);
   const [expanded, setExpanded] = useState<PluginKey>("gmail");
   const [saving, setSaving] = useState(false);
   const [igSyncing, setIgSyncing] = useState(false);
@@ -179,7 +188,9 @@ export default function PluginsTab({
     setDraft(next);
     setSaving(true);
     try {
-      await onSave(next);
+      const saved = await onSave(settingsPatch(baseRef.current, next));
+      // Drop the saved edits (typed keys come back masked); keep them on failure.
+      if (saved) setDraft(baseRef.current);
     } finally {
       setSaving(false);
     }

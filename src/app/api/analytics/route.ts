@@ -9,6 +9,8 @@ export const runtime = "nodejs";
 
 interface CachedSocials {
   at: number;
+  /** The connections this was fetched with: connecting an account must show at once. */
+  connections: string;
   instagram: InstagramSyncResult;
   tiktok: TikTokSyncResult;
   youtube: YouTubeSyncResult;
@@ -22,13 +24,18 @@ export async function GET(req: NextRequest) {
   const forceRefresh = req.nextUrl.searchParams.get("refresh") === "1";
   const db = readDb();
   const now = Date.now();
+  const connections = JSON.stringify(db.settings.plugins);
 
   let instagram: InstagramSyncResult;
   let tiktok: TikTokSyncResult;
   let youtube: YouTubeSyncResult;
   let twitter: TwitterSyncResult;
 
-  if (!forceRefresh && socialCache && now - socialCache.at < CACHE_TTL_MS) {
+  if (
+    !forceRefresh &&
+    socialCache?.connections === connections &&
+    now - socialCache.at < CACHE_TTL_MS
+  ) {
     instagram = socialCache.instagram;
     tiktok = socialCache.tiktok;
     youtube = socialCache.youtube;
@@ -40,7 +47,7 @@ export async function GET(req: NextRequest) {
       fetchLiveYouTubeData(),
       fetchLiveTwitterData(),
     ]);
-    socialCache = { at: now, instagram, tiktok, youtube, twitter };
+    socialCache = { at: now, connections, instagram, tiktok, youtube, twitter };
   }
 
   const completedVideoJobs = (db.videoJobs || []).filter(

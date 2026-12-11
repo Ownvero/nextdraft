@@ -49,6 +49,7 @@ import PluginsTab from "./PluginsTab";
 import HomeDashboard from "./HomeDashboard";
 import OnboardingWizard from "./OnboardingWizard";
 import { routeProjectChat } from "@/lib/chat-routing";
+import { rebaseSettings, settingsPatch } from "@/lib/settings-patch";
 import type {
   AgentRole,
   BrainFile,
@@ -319,6 +320,8 @@ export default function CreatorDashboard() {
   const [brainDraft, setBrainDraft] = useState("");
   const [savingBrain, setSavingBrain] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState<SettingsConfig | null>(null);
+  // The server settings the draft was last synced with.
+  const settingsBaseRef = useRef<SettingsConfig | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -378,8 +381,14 @@ export default function CreatorDashboard() {
     if (!res.ok) return;
     const json = (await res.json()) as DashboardState;
     setData(json);
+    // Keep unsaved edits, but pick up changes made on other screens (Plugins,
+    // TikTok sign-in) so a later save here can't undo them.
+    const base = settingsBaseRef.current;
+    settingsBaseRef.current = json.settings;
     setSettingsDraft((prev) =>
-      options?.syncDrafts || !prev ? json.settings : prev
+      options?.syncDrafts || !prev || !base
+        ? json.settings
+        : rebaseSettings(base, prev, json.settings)
     );
     // Functional updater prevents stale polling closures from ever jumping
     // back to cards[0] while watching a video or working in another project.
@@ -964,7 +973,7 @@ export default function CreatorDashboard() {
     const res = await fetch("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(settingsDraft),
+      body: JSON.stringify(settingsPatch(settingsBaseRef.current ?? settingsDraft, settingsDraft)),
     });
     setSavingSettings(false);
     if (res.ok) {
@@ -1031,7 +1040,7 @@ export default function CreatorDashboard() {
     const res = await fetch("/api/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(next),
+      body: JSON.stringify(settingsPatch(settingsBaseRef.current ?? settingsDraft, next)),
     });
     setSavingSettings(false);
     if (res.ok) {
@@ -2160,16 +2169,19 @@ export default function CreatorDashboard() {
             <div className="h-full overflow-y-auto p-5">
               <PluginsTab
                 settings={data.settings}
-                onSave={async (next) => {
+                onSave={async (patch) => {
                   const res = await fetch("/api/settings", {
                     method: "PUT",
                     headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify(next),
+                    body: JSON.stringify(patch),
                   });
                   if (res.ok) {
                     await fetchState();
                     showToast("Plugin saved");
+                  } else {
+                    showToast("Could not save the plugin. Try again.");
                   }
+                  return res.ok;
                 }}
                 onCheckGmail={handleCheckProactiveNow}
                 onSimulateAlert={handleSimulateBrandAlert}
@@ -2920,7 +2932,7 @@ export default function CreatorDashboard() {
             const res = await fetch("/api/settings", {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(nextSettings),
+              body: JSON.stringify(settingsPatch(data.settings, nextSettings)),
             });
             if (res.ok) {
               setShowSetupWizard(false);
@@ -2934,10 +2946,7 @@ export default function CreatorDashboard() {
               await fetch("/api/settings", {
                 method: "PUT",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  ...data.settings,
-                  onboardingCompleted: true,
-                }),
+                body: JSON.stringify({ onboardingCompleted: true }),
               });
               await fetchState({ syncDrafts: true });
             }

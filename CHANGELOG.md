@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Fixed YouTube (and other plugins) silently disconnecting: saving an older copy of the settings, for example from **Models**, no longer overwrites connections made since.
+- Fixed YouTube stats disappearing at random when YouTube serves its alternate channel header.
+- Director and the other agents can now see your connected YouTube channel and its latest uploads, and a reconnected account is picked up in the same chat.
 - Added Windows 10/11 and Linux support alongside macOS (Apple silicon and Intel): cross-platform setup (`setup.cmd`, `./setup.sh`), `npm run app` to open the studio signed in, and Desktop/Start-menu or applications-menu shortcuts.
 - AI CLIs, FFmpeg and other tools are found in each OS's usual install locations. On Windows, npm-installed CLIs run directly, never through `cmd.exe`.
 - Native file pickers, "show in folder" and desktop notifications on Windows and Linux.

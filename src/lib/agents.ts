@@ -9,6 +9,7 @@ import {
   writeDb,
 } from "./store";
 import { fetchFreshYouTubeResearch } from "./youtube-research";
+import { fetchLiveYouTubeData } from "./youtube";
 import { fetchLiveInstagramData } from "./instagram";
 import { fetchLiveTikTokData } from "./tiktok";
 import {
@@ -40,13 +41,24 @@ function buildScopedBrainContext(role: AgentRole): string {
   );
 }
 
-async function buildLiveSocialContext(userPrompt: string): Promise<string> {
+const SOCIAL_TOPIC =
+  /youtube|tiktok|instagram|\b(yt|ig|reels?|shorts?|followers?|subs|subscribers?|posts?|posted|videos?|channel|uploads?|uploaded|analytics|views|stats|my account|plugins?|first|oldest|earliest|latest|best performing|history)\b/i;
+
+/**
+ * Does this turn need live account data? Short follow-ups ("check it again")
+ * rarely name the platform, so they inherit the topic of the recent messages.
+ */
+export function wantsSocialData(userPrompt: string, recentUserMessages: string[] = []): boolean {
+  if (SOCIAL_TOPIC.test(userPrompt)) return true;
+  return userPrompt.trim().length <= 80 && recentUserMessages.slice(-3).some((m) => SOCIAL_TOPIC.test(m));
+}
+
+export async function buildLiveSocialContext(
+  userPrompt: string,
+  recentUserMessages: string[] = []
+): Promise<string> {
+  if (!wantsSocialData(userPrompt, recentUserMessages)) return "";
   const lower = userPrompt.toLowerCase();
-  const wantsSocial =
-    /\b(tiktok|instagram|ig|reel|reels|follower|followers|post|posts|posted|video|videos|analytics|views|stats|my account|my channel|first|oldest|earliest|latest|best performing|top post|history)\b/.test(
-      lower
-    );
-  if (!wantsSocial) return "";
 
   const db = readDb();
   const sections: string[] = [];
@@ -127,10 +139,33 @@ async function buildLiveSocialContext(userPrompt: string): Promise<string> {
     }
   }
 
+  const { youtube, tiktok, instagram } = db.settings.plugins;
+  const ytLinked = Boolean(youtube.handle || youtube.channelUrl);
+  if (ytLinked) {
+    const yt = await fetchLiveYouTubeData({ includeVideos: true });
+    const videos = yt.videos ?? [];
+    const fmtYt = (v: (typeof videos)[number]) => {
+      const about = (v.description || "").replace(/\s+/g, " ").slice(0, 200);
+      return `- [${v.publishedAt?.slice(0, 10) ?? "unknown date"}] "${v.title}" | views: ${v.viewCount ?? "?"} | likes: ${v.likeCount ?? "?"} | url: ${v.url}${about ? ` | description: ${about}` : ""}`;
+    };
+    sections.push(
+      `## LIVE CONNECTED YOUTUBE CHANNEL (${yt.profile?.title || yt.handle})\n` +
+        `Subscribers: ${yt.profile?.subscriberText ?? "?"} | Total Videos: ${yt.profile?.videoCountText ?? "?"} | Channel: ${yt.channelUrl}\n` +
+        (videos.length
+          ? `\nMost Recent Uploads (newest first; older uploads are not included):\n${videos.slice(0, 8).map(fmtYt).join("\n")}\n`
+          : "") +
+        (yt.error
+          ? `\nThe channel IS connected, but YouTube could not be read just now (${yt.error}). Say that; do not say it is disconnected.\n`
+          : "")
+    );
+  }
 
-  if (sections.length === 0) return "";
+  const status = (linked: boolean) => (linked ? "connected" : "not connected");
   return (
     "\n\n---\n# LIVE CONNECTED SOCIAL ACCOUNTS (VERIFIED REAL DATA - USE THIS DIRECTLY)\n" +
+    "Connection status right now. It replaces anything said earlier in this conversation about what is connected or visible:\n" +
+    `- YouTube: ${status(ytLinked)}\n- Instagram: ${status(Boolean(instagram.accessToken))}\n- TikTok: ${status(Boolean(tiktok.accessToken))}\n` +
+    "If a connected account has no data below, it could not be read this time; it is not disconnected.\n\n" +
     sections.join("\n\n")
   );
 }
@@ -296,7 +331,10 @@ export async function runAgentTurn(
       }
     }
 
-    const socialContext = await buildLiveSocialContext(userPrompt);
+    const socialContext = await buildLiveSocialContext(
+      userPrompt,
+      projectHistory.filter((m) => m.sender === "user").map((m) => m.content)
+    );
 
     const systemPrompt = `Current Date: ${todayStr}\n\n${persona}${brainContext}${projectContext}${studioPipelineContext}${historyContext}${liveDataContext}${inspectedVideoContext}${socialContext}`;
 
