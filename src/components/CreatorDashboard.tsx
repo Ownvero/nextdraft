@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { UPDATE_GUIDE_URL, updateStatusMessage, type UpdateInfo } from "@/lib/update-status";
 import { BrandLogo, BrandMark } from "./BrandLogo";
 import {
   Bell,
@@ -319,19 +320,7 @@ export default function CreatorDashboard() {
   const [savingBrain, setSavingBrain] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState<SettingsConfig | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
-  const [updateInfo, setUpdateInfo] = useState<{
-    supported?: boolean;
-    upToDate: boolean;
-    localSha?: string;
-    remoteSha?: string;
-    remoteFullSha?: string;
-    commitCount?: number;
-    changedFiles?: string[];
-    compareUrl?: string;
-    latestMessage?: string;
-    repoUrl?: string;
-    error?: string;
-  } | null>(null);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [cliStatus, setCliStatus] = useState<{
@@ -416,31 +405,38 @@ export default function CreatorDashboard() {
       .then((r) => r.json())
       .then((s) => setCliStatus(s))
       .catch(() => {});
-    fetch("/api/update", { cache: "no-store" })
-      .then((r) => r.json())
-      .then((u) => setUpdateInfo(u))
-      .catch(() => {});
+    const controller = new AbortController();
+    void checkForUpdates(controller.signal).then((info) => {
+      if (!controller.signal.aborted) setUpdateInfo((current) => current ?? info);
+    });
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  async function checkForUpdates(signal?: AbortSignal): Promise<UpdateInfo> {
+    try {
+      const res = await fetch("/api/update", { cache: "no-store", signal });
+      if (!res.ok) return { status: "error" };
+      const info = (await res.json()) as UpdateInfo;
+      return info?.status ? info : { status: "error" };
+    } catch {
+      return { status: "error" };
+    }
+  }
 
   const handleCheckForUpdates = async () => {
     setCheckingUpdate(true);
     try {
-      const res = await fetch("/api/update", { cache: "no-store" });
-      const json = await res.json();
-      setUpdateInfo(json);
-      showToast(
-        json.upToDate
-          ? "You're on the latest version"
-          : `Update available (${json.remoteSha || "new"})`
-      );
+      const info = await checkForUpdates();
+      setUpdateInfo(info);
+      showToast(updateStatusMessage(info));
     } finally {
       setCheckingUpdate(false);
     }
   };
 
   const handleInstallUpdate = async () => {
-    if (installingUpdate || !updateInfo?.remoteFullSha) return;
+    if (installingUpdate || updateInfo?.status !== "available" || !updateInfo.remoteFullSha) return;
     const files = updateInfo.changedFiles ?? [];
     const summary =
       `Install update ${updateInfo.remoteSha}` +
@@ -1258,7 +1254,7 @@ export default function CreatorDashboard() {
         </div>
 
         <div className="flex items-center gap-2.5">
-          {updateInfo && updateInfo.supported && !updateInfo.upToDate && (
+          {updateInfo?.status === "available" && (
             <button
               type="button"
               onClick={() => setView("settings")}
@@ -2837,16 +2833,23 @@ export default function CreatorDashboard() {
                         {updateInfo?.localSha
                           ? `Installed: ${updateInfo.localSha}`
                           : "Ownvero/nextdraft"}
-                        {updateInfo && !updateInfo.upToDate && updateInfo.remoteSha
-                          ? ` -> New: ${updateInfo.remoteSha}${
-                              updateInfo.latestMessage
-                                ? ` (${updateInfo.latestMessage})`
-                                : ""
-                            }`
-                          : updateInfo?.upToDate
-                          ? " · Up to date"
-                          : ""}
                       </div>
+                      {updateInfo && (
+                        <div className="mt-1 text-xs text-secondary">
+                          {updateStatusMessage(updateInfo)}
+                          {updateInfo.status === "available" && updateInfo.latestMessage
+                            ? ` · ${updateInfo.latestMessage}`
+                            : ""}
+                          {(updateInfo.status === "archive" || updateInfo.status === "diverged") && (
+                            <>
+                              {" "}
+                              <a className="underline" href={UPDATE_GUIDE_URL} target="_blank" rel="noreferrer">
+                                Upgrade instructions
+                              </a>
+                            </>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="flex items-center gap-2">
                       <Button
@@ -2863,13 +2866,13 @@ export default function CreatorDashboard() {
                         onClick={handleCheckForUpdates}
                         isDisabled={checkingUpdate || installingUpdate}
                       />
-                      {updateInfo && updateInfo.supported && !updateInfo.upToDate && (
+                      {updateInfo?.status === "available" && (
                         <Button
                           label={installingUpdate ? "Updating..." : "Install Update"}
                           variant="primary"
                           size="sm"
                           onClick={handleInstallUpdate}
-                          isDisabled={installingUpdate}
+                          isDisabled={checkingUpdate || installingUpdate}
                         />
                       )}
                     </div>

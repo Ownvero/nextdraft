@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { GET, POST } from "@/app/api/update/route";
+import { updateStatusMessage } from "@/lib/update-status";
 import { sandbox } from "../helpers";
 
 const studioDir = process.cwd();
@@ -22,10 +23,60 @@ function apply(expectedSha: string) {
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   process.chdir(studioDir);
   process.env.HOME = originalHome;
   process.env.PATH = originalPath;
   if (tempDir) fs.rmSync(tempDir, { recursive: true, force: true });
+});
+
+it("reports that an archive cannot be checked and never marks it up to date", async () => {
+  const { root } = sandbox();
+  tempDir = path.dirname(root);
+  process.chdir(root);
+  const fetch = vi.fn();
+  vi.stubGlobal("fetch", fetch);
+
+  const result = await (await GET()).json();
+  expect(result).toMatchObject({ status: "archive", supported: false, upToDate: null });
+  expect(updateStatusMessage(result)).toBe("Automatic updates are unavailable for this source archive.");
+  expect(fetch).not.toHaveBeenCalled();
+});
+
+it.each([
+  { scenario: "matching HEAD", comparison: "matching", status: "current", upToDate: true },
+  { scenario: "GitHub main has newer commits", comparison: "ahead", status: "available", upToDate: false },
+  { scenario: "local checkout has newer commits", comparison: "behind", status: "ahead", upToDate: false },
+  { scenario: "histories diverged", comparison: "diverged", status: "diverged", upToDate: false },
+  { scenario: "GitHub is unavailable", comparison: "unavailable", status: "error", upToDate: null },
+  { scenario: "commit comparison fails", comparison: "failed", status: "error", upToDate: null },
+])("reports $scenario accurately", async ({ comparison, status, upToDate }) => {
+  const { root } = sandbox();
+  tempDir = path.dirname(root);
+  git(root, "init", "-b", "main");
+  git(root, "-c", "user.name=Updater Test", "-c", "user.email=updater@example.invalid",
+    "commit", "--allow-empty", "-m", "Local version");
+  const localSha = git(root, "rev-parse", "HEAD");
+  const remoteSha = comparison === "matching" ? localSha : "a".repeat(40);
+  process.chdir(root);
+
+  const fetch = vi.fn()
+    .mockResolvedValueOnce(comparison === "unavailable"
+      ? new Response(null, { status: 403 })
+      : Response.json({ sha: remoteSha }))
+    .mockResolvedValueOnce(comparison === "failed"
+      ? new Response(null, { status: 503 })
+      : Response.json({ status: comparison, total_commits: 1, files: [{ filename: "README.md" }] }));
+  vi.stubGlobal("fetch", fetch);
+
+  const result = await (await GET()).json();
+  expect(result).toMatchObject({ status, upToDate, localSha: localSha.slice(0, 7) });
+  expect(updateStatusMessage(result).includes("You're up to date")).toBe(status === "current");
+  if (status === "available") {
+    expect(result).toMatchObject({ remoteFullSha: remoteSha, commitCount: 1, changedFiles: ["README.md"] });
+  } else {
+    expect(result).not.toHaveProperty("remoteFullSha");
+  }
 });
 
 it("preserves local data and restores previous code and dependencies when an update install fails", async () => {

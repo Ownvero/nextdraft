@@ -30,40 +30,36 @@ async function isStudioCheckout(): Promise<boolean> {
 }
 
 export async function GET() {
+  const repoUrl = `https://github.com/${UPSTREAM_REPO}`;
   if (!(await isStudioCheckout())) {
     return NextResponse.json({
+      status: "archive",
       supported: false,
-      upToDate: true,
-      repoUrl: `https://github.com/${UPSTREAM_REPO}`,
+      upToDate: null,
+      repoUrl,
       message: "Source archive installation. See the README for archive upgrades.",
     });
   }
 
+  let localSha: string | undefined;
   try {
     const localFullSha = await git(["rev-parse", "HEAD"]);
-    const localSha = localFullSha.slice(0, 7);
+    if (!SHA_RE.test(localFullSha)) throw new Error("Invalid local commit");
+    localSha = localFullSha.slice(0, 7);
 
-    const res = await fetch(
-      `https://api.github.com/repos/${UPSTREAM_REPO}/commits/main`,
-      {
-        headers: {
-          Accept: "application/vnd.github+json",
-          "User-Agent": "Nextdraft-Updater",
-        },
-        cache: "no-store",
-        signal: AbortSignal.timeout(8000),
-      }
-    );
-
-    if (!res.ok) {
-      return NextResponse.json({
-        supported: true,
-        upToDate: true,
-        localSha,
-        repoUrl: `https://github.com/${UPSTREAM_REPO}`,
-        error: `GitHub returned HTTP ${res.status}`,
-      });
-    }
+    const githubRequest = {
+      headers: {
+        Accept: "application/vnd.github+json",
+        "User-Agent": "Nextdraft-Updater",
+      },
+      cache: "no-store" as const,
+    };
+    const upstream = `https://api.github.com/repos/${UPSTREAM_REPO}`;
+    const res = await fetch(`${upstream}/commits/main`, {
+      ...githubRequest,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!res.ok) throw new Error("Could not read GitHub main");
 
     const json = (await res.json()) as {
       sha?: string;
@@ -76,55 +72,51 @@ export async function GET() {
     const remoteFullSha = json.sha || "";
     if (!SHA_RE.test(remoteFullSha)) throw new Error("Invalid upstream commit");
     const remoteSha = remoteFullSha.slice(0, 7);
-    const upToDate = localFullSha === remoteFullSha;
-
-    // Reviewable summary of what would change (GitHub compare API).
-    let changedFiles: string[] = [];
-    let commitCount: number | undefined;
-    if (!upToDate && remoteFullSha && localFullSha) {
-      try {
-        const cmp = await fetch(
-          `https://api.github.com/repos/${UPSTREAM_REPO}/compare/${localFullSha}...${remoteFullSha}`,
-          {
-            headers: { Accept: "application/vnd.github+json", "User-Agent": "Nextdraft-Updater" },
-            cache: "no-store",
-            signal: AbortSignal.timeout(8000),
-          }
-        );
-        if (cmp.ok) {
-          const c = (await cmp.json()) as { status?: string; total_commits?: number; files?: { filename: string }[] };
-          // "behind": upstream main is behind this checkout (local commits) — nothing to install.
-          if (c.status === "behind" || c.status === "identical") {
-            return NextResponse.json({ supported: true, upToDate: true, localSha, remoteSha, repoUrl: `https://github.com/${UPSTREAM_REPO}`, note: "Your copy is ahead of the public release." });
-          }
-          commitCount = c.total_commits;
-          changedFiles = (c.files ?? []).map((f) => f.filename).slice(0, 200);
-        }
-      } catch {}
+    const checkout = { supported: true, localSha, remoteSha, repoUrl };
+    if (localFullSha === remoteFullSha) {
+      return NextResponse.json({ ...checkout, status: "current", upToDate: true });
     }
 
+    const range = `${localFullSha}...${remoteFullSha}`;
+    const cmp = await fetch(`${upstream}/compare/${range}`, {
+      ...githubRequest,
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!cmp.ok) throw new Error("Could not compare with GitHub main");
+
+    const comparison = (await cmp.json()) as {
+      status?: string;
+      total_commits?: number;
+      files?: { filename: string }[];
+    };
+    // The comparison reports the position of GitHub main relative to this checkout.
+    if (comparison.status === "behind") {
+      return NextResponse.json({ ...checkout, status: "ahead", upToDate: false });
+    }
+    if (comparison.status === "diverged") {
+      return NextResponse.json({ ...checkout, status: "diverged", upToDate: false });
+    }
+    if (comparison.status !== "ahead") throw new Error("Unexpected comparison result");
+
     return NextResponse.json({
-      supported: true,
-      upToDate,
-      localSha,
-      remoteSha,
+      ...checkout,
+      status: "available",
+      upToDate: false,
       remoteFullSha,
-      commitCount,
-      changedFiles,
-      compareUrl:
-        !upToDate && localFullSha && remoteFullSha
-          ? `https://github.com/${UPSTREAM_REPO}/compare/${localFullSha}...${remoteFullSha}`
-          : undefined,
+      commitCount: comparison.total_commits,
+      changedFiles: (comparison.files ?? []).map((file) => file.filename).slice(0, 200),
+      compareUrl: `${repoUrl}/compare/${range}`,
       latestMessage: (json.commit?.message || "").split("\n")[0],
       latestDate: json.commit?.committer?.date || "",
-      repoUrl: `https://github.com/${UPSTREAM_REPO}`,
     });
   } catch {
     return NextResponse.json({
+      status: "error",
       supported: true,
-      upToDate: true,
-      repoUrl: `https://github.com/${UPSTREAM_REPO}`,
-      error: "Could not check for updates. Verify connectivity and checkout status.",
+      upToDate: null,
+      localSha,
+      repoUrl,
+      error: "Couldn't verify whether an update is available. Check your connection and try again.",
     });
   }
 }
