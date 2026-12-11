@@ -10,6 +10,10 @@ export function sandbox(): { root: string; home: string } {
   fs.mkdirSync(path.join(root, "data"), { recursive: true });
   fs.mkdirSync(home, { recursive: true });
   process.env.HOME = home;
+  // os.homedir() reads USERPROFILE on Windows; app data lives in APPDATA / XDG_DATA_HOME.
+  process.env.USERPROFILE = home;
+  process.env.APPDATA = path.join(home, "AppData", "Roaming");
+  process.env.XDG_DATA_HOME = path.join(home, ".local", "share");
   process.chdir(root);
   return { root: fs.realpathSync(root), home: fs.realpathSync(home) };
 }

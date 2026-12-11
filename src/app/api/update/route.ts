@@ -1,19 +1,17 @@
-import { execFile } from "node:child_process";
 import { mkdir, realpath, rmdir } from "node:fs/promises";
 import path from "node:path";
-import { promisify } from "node:util";
 import { NextResponse } from "next/server";
+import { childEnv, execTool } from "../../../lib/platform";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-const execFileAsync = promisify(execFile);
 const UPSTREAM_REPO = "Ownvero/nextdraft";
 const UPSTREAM_URL = `https://github.com/${UPSTREAM_REPO}.git`;
 const SHA_RE = /^[0-9a-f]{40}$/;
 
 async function git(args: string[]): Promise<string> {
-  const { stdout } = await execFileAsync("git", args, {
+  const { stdout } = await execTool("git", args, {
     cwd: process.cwd(),
     timeout: 30_000,
   });
@@ -126,7 +124,7 @@ async function trackedChanges(): Promise<string> {
 }
 
 async function installDependencies(): Promise<void> {
-  await execFileAsync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
+  await execTool("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], {
     cwd: process.cwd(),
     timeout: 300_000,
   });

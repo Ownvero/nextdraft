@@ -437,7 +437,7 @@ export default function PluginsTab({
                   <span>min</span>
                 </label>
                 <Switch
-                  label="Mac Desktop Notifications"
+                  label="Desktop Notifications"
                   value={draft.proactive.macNotifications}
                   onChange={(checked) =>
                     setDraft({

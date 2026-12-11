@@ -21,11 +21,10 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
 CACHE_ROOT = os.path.join(PROJECT_ROOT, "data", "media", "inspected")
 
-EXTENDED_PATH = ":".join(
+EXTENDED_PATH = os.pathsep.join(
     p
     for p in [
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
+        *(["/opt/homebrew/bin", "/usr/local/bin"] if sys.platform == "darwin" else []),
         os.path.expanduser("~/.local/bin"),
         os.environ.get("PATH", ""),
     ]

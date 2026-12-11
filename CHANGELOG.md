@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- Added Windows 10/11 and Linux support alongside macOS (Apple silicon and Intel): cross-platform setup (`setup.cmd`, `./setup.sh`), `npm run app` to open the studio signed in, and Desktop/Start-menu or applications-menu shortcuts.
+- AI CLIs, FFmpeg and other tools are found in each OS's usual install locations. On Windows, npm-installed CLIs run directly, never through `cmd.exe`.
+- Native file pickers, "show in folder" and desktop notifications on Windows and Linux.
+- Burned-in captions fall back to FFmpeg/libass where the macOS Swift renderer isn't available.
+- Recovery backups use `%APPDATA%` on Windows and `$XDG_DATA_HOME` (`~/.local/share`) on Linux; existing Linux backups at the old location are still found.
+- Cutter refuses to start on native Windows, where the CLIs' sandbox isn't available (use WSL2).
+- CI now verifies typecheck, tests, build and a server smoke test on Ubuntu, Windows and macOS.
+
 ## 1.0.0
 
 - Fixed native startup when testing alongside another local studio and verified server shutdown and restart.

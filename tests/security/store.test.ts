@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { sandbox } from "../helpers";
+import { appDataDir } from "@/lib/platform";
 
 let root = "";
 let home = "";
@@ -13,7 +14,7 @@ beforeAll(async () => {
 });
 
 const dbPath = () => path.join(root, "data", "db.json");
-const backupPath = () => path.join(home, "Library", "Application Support", "Nextdraft", "db.backup.json");
+const backupPath = () => path.join(appDataDir("Nextdraft", process.platform, process.env, home), "db.backup.json");
 
 describe("database persistence", () => {
   it("creates the database with owner-only permissions", () => {
@@ -21,8 +22,9 @@ describe("database persistence", () => {
     db.settings.onboardingCompleted = true;
     db.cards.push({ id: "c1", title: "Real work" } as never);
     store.writeDb(db);
-    expect(fs.statSync(dbPath()).mode & 0o777).toBe(0o600);
-    expect(fs.statSync(backupPath()).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX file modes; files inherit the profile ACL.
+    if (process.platform !== "win32") expect(fs.statSync(dbPath()).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") expect(fs.statSync(backupPath()).mode & 0o777).toBe(0o600);
   });
 
   it("recovers from the backup when db.json is corrupt, keeping a copy of the damaged file", () => {

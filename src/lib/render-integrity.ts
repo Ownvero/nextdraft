@@ -1,12 +1,10 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 
 import { exportCanvasOptions, type ExportDimensions, type ExportResolution } from "./export-resolution";
+import { childEnv, execTool } from "./platform";
 
-const execFileAsync = promisify(execFile);
 
 class RenderResolutionError extends Error {}
 
@@ -42,7 +40,7 @@ export async function verifyRenderedVideo(
   }
 
   try {
-    const probe = await execFileAsync("ffprobe", [
+    const probe = await execTool("ffprobe", [
       "-v", "error", "-protocol_whitelist", "file", "-select_streams", "V",
       "-show_entries", "format=format_name,duration:stream=width,height,duration,nb_frames",
       "-of", "json", file,
@@ -70,7 +68,7 @@ export async function verifyRenderedVideo(
 
     // Probe validates the container headers. Decode the streams as well to catch
     // partial files whose headers survived an interrupted encode.
-    const decoded = await execFileAsync("ffmpeg", [
+    const decoded = await execTool("ffmpeg", [
       "-nostdin", "-v", "error", "-xerror", "-err_detect", "explode", "-protocol_whitelist", "file",
       "-i", file, "-map", "0:V:0", "-map", "0:a?", "-fps_mode", "passthrough", "-nostats", "-stats_period", "60",
       "-progress", "pipe:1", "-f", "null", "-",

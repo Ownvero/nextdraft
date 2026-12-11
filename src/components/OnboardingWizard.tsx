@@ -21,6 +21,20 @@ interface CliStatus {
   ytDlp?: boolean;
   whisper?: boolean;
   python3?: boolean;
+  platform?: string;
+}
+
+// Windows PowerShell 5 has no "&&"; ";" runs the login step after the install.
+function installCommands(platform?: string) {
+  const then = platform === "win32" ? ";" : " &&";
+  return {
+    claude: `npm install -g @anthropic-ai/claude-code${then} claude login`,
+    codex: `npm install -g @openai/codex${then} codex login`,
+    antigravity:
+      platform === "win32"
+        ? "See Google Antigravity's CLI install page for Windows, then run: agy"
+        : "curl -fsSL https://antigravity.google/cli/install.sh | bash && agy",
+  };
 }
 
 interface OnboardingWizardProps {
@@ -423,13 +437,13 @@ export default function OnboardingWizard({
                   !cliStatus?.claude && (
                     <div className="mt-3 flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-2 text-[11px]">
                       <code className="truncate font-mono text-primary">
-                        npm install -g @anthropic-ai/claude-code &amp;&amp; claude login
+                        {installCommands(cliStatus?.platform).claude}
                       </code>
                       <button
                         type="button"
                         onClick={() => {
                           navigator.clipboard.writeText(
-                            "npm install -g @anthropic-ai/claude-code && claude login"
+                            installCommands(cliStatus?.platform).claude
                           );
                           onToast("Copied Claude install command");
                         }}
@@ -444,13 +458,13 @@ export default function OnboardingWizard({
                   !cliStatus?.codex && (
                     <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-2 text-[11px]">
                       <code className="truncate font-mono text-primary">
-                        npm install -g @openai/codex &amp;&amp; codex login
+                        {installCommands(cliStatus?.platform).codex}
                       </code>
                       <button
                         type="button"
                         onClick={() => {
                           navigator.clipboard.writeText(
-                            "npm install -g @openai/codex && codex login"
+                            installCommands(cliStatus?.platform).codex
                           );
                           onToast("Copied Codex install command");
                         }}
@@ -464,13 +478,13 @@ export default function OnboardingWizard({
                 {engine === "antigravity" && !cliStatus?.antigravity && (
                   <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-2 text-[11px]">
                     <code className="truncate font-mono text-primary">
-                      curl -fsSL https://antigravity.google/cli/install.sh | bash &amp;&amp; agy
+                      {installCommands(cliStatus?.platform).antigravity}
                     </code>
                     <button
                       type="button"
                       onClick={() => {
                         navigator.clipboard.writeText(
-                          "curl -fsSL https://antigravity.google/cli/install.sh | bash && agy"
+                          installCommands(cliStatus?.platform).antigravity
                         );
                         onToast("Copied Antigravity install command");
                       }}

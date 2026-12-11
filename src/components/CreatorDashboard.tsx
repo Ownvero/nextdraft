@@ -609,14 +609,14 @@ export default function CreatorDashboard() {
           mode: mode === "ref" ? "file" : mode,
           promptText:
             mode === "folder"
-              ? "Link a Mac footage folder"
+              ? "Link a footage folder"
               : mode === "ref"
               ? "Pick a reference video to match style from"
               : "Attach video clip(s)",
         }),
       });
       const json = await res.json();
-      if (!res.ok) throw new Error(json.error || "Finder failed");
+      if (!res.ok) throw new Error(json.error || "File picker failed");
       if (json.canceled) return;
       if (mode === "ref" && json.filePath) {
         setChatReferencePath(json.filePath);
@@ -626,7 +626,7 @@ export default function CreatorDashboard() {
         showToast(`Attached ${json.paths.length} item(s)`);
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "Could not open Finder");
+      showToast(err instanceof Error ? err.message : "Could not open the file picker");
     } finally {
       setChatPicking(null);
     }
@@ -873,7 +873,7 @@ export default function CreatorDashboard() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "reveal", path: targetPath }),
     });
-    showToast(res.ok ? "Revealed in Mac Finder" : "Path not found");
+    showToast(res.ok ? "Opened in your file manager" : "Path not found");
   };
 
   const handleInspectorRevise = async (job: VideoJob) => {
@@ -2081,8 +2081,7 @@ export default function CreatorDashboard() {
                           onClick={() => handleRevealInFinder(activePreviewPath)}
                           className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] py-2 text-xs font-medium text-primary hover:border-[var(--color-border-emphasized)]"
                         >
-                          <FolderOpen className="h-3.5 w-3.5" /> Reveal in
-                          Finder
+                          <FolderOpen className="h-3.5 w-3.5" /> Show in folder
                         </button>
                       </div>
                     )}
@@ -2453,22 +2452,28 @@ export default function CreatorDashboard() {
                             [
                               "Claude Pro",
                               !cliStatus.claude,
-                              "npm install -g @anthropic-ai/claude-code && claude login",
+                              `npm install -g @anthropic-ai/claude-code${cliStatus.platform === "win32" ? ";" : " &&"} claude login`,
                             ],
                             [
                               "ChatGPT Plus",
                               !cliStatus.codex,
-                              "npm install -g @openai/codex && codex login",
+                              `npm install -g @openai/codex${cliStatus.platform === "win32" ? ";" : " &&"} codex login`,
                             ],
                             [
                               "Antigravity",
                               !cliStatus.antigravity,
-                              "curl -fsSL https://antigravity.google/cli/install.sh | bash && agy",
+                              cliStatus.platform === "win32"
+                                ? "See Google Antigravity's CLI install page for Windows, then run: agy"
+                                : "curl -fsSL https://antigravity.google/cli/install.sh | bash && agy",
                             ],
                             [
                               "Media tools",
                               !cliStatus.ffmpeg || !cliStatus.ytDlp || !cliStatus.whisper,
-                              "brew install ffmpeg yt-dlp whisper-cpp",
+                              cliStatus.platform === "win32"
+                                ? "winget install Gyan.FFmpeg; winget install yt-dlp.yt-dlp  (whisper-cli.exe: whisper.cpp releases page)"
+                                : cliStatus.platform === "linux"
+                                  ? "sudo apt install ffmpeg yt-dlp  (whisper-cli: build whisper.cpp)"
+                                  : "brew install ffmpeg yt-dlp whisper-cpp",
                             ],
                           ] as [string, boolean, string][]
                         )

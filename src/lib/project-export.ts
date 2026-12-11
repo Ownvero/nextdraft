@@ -1,26 +1,16 @@
-import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promisify } from "node:util";
 import { callLlm } from "./llm";
 import { isInside, resolveSafeFile, type MediaKind } from "./safe-paths";
 import type { SpeechSegment, VideoMeta } from "./types";
 import { EXPORTS_DIR, MEDIA_ROOT, RENDERS_DIR, ensureMediaDirs, probeVideo } from "./video-engine";
+import { childEnv, execTool } from "./platform";
 
-const execFileAsync = promisify(execFile);
 
-const EXTENDED_PATH = [
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  process.env.HOME ? `${process.env.HOME}/.local/bin` : "",
-  process.env.PATH || "",
-]
-  .filter(Boolean)
-  .join(":");
 
-const EXEC_ENV = { ...process.env, PATH: EXTENDED_PATH };
+const EXEC_ENV = childEnv({}, { inherit: true });
 
 export type ProjectExportFormat = "premiere" | "davinci" | "bangon";
 
@@ -469,7 +459,7 @@ async function probeColorTags(filePath: string): Promise<ColorTags> {
     colorRange: "tv",
   };
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execTool(
       "ffprobe",
       [
         "-v",
@@ -586,7 +576,7 @@ async function prepareSelfContainedOverlay(
     // Replace the cache entry only after FFmpeg successfully writes a new file.
     const output = path.join(workSub, `overlay-nle-${crypto.randomUUID()}.mov`);
     try {
-      await execFileAsync("ffmpeg", ["-n", ...args, output], { env: EXEC_ENV, timeout });
+      await execTool("ffmpeg", ["-n", ...args, output], { env: EXEC_ENV, timeout });
       if (fs.statSync(output).size <= 100_000) return false;
       fs.renameSync(output, cachedPath);
       return true;
@@ -624,7 +614,7 @@ async function computeAudioEnvelopeDb(params: {
   const hopSec = params.hopSec ?? 0.05;
   const sampleRate = 8000;
   try {
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execTool(
       "ffmpeg",
       [
         "-v",
@@ -938,7 +928,7 @@ async function quickWhisperSnippet(videoPath: string): Promise<string> {
   );
 
   try {
-    await execFileAsync(
+    await execTool(
       "ffmpeg",
       [
         "-y",
@@ -958,7 +948,7 @@ async function quickWhisperSnippet(videoPath: string): Promise<string> {
       { env: EXEC_ENV, timeout: 15_000 }
     );
 
-    const { stdout } = await execFileAsync(
+    const { stdout } = await execTool(
       "whisper-cli",
       ["-m", modelPath, "-f", tmpWav, "-nt", "-np", "-l", "en"],
       { env: EXEC_ENV, timeout: 45_000 }

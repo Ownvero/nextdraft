@@ -1,8 +1,8 @@
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
-import { promisify } from "node:util";
 import { signalProcessGroup, stopProcessGroup } from "./cli-process-group";
+import { appDataDir, childEnv, execTool, spawnTool, TOOL_DIRS } from "./platform";
 import { addCard, makeId, readBrainFiles, readDb, writeDb } from "./store";
 import { MEDIA_ROOT } from "./video-engine";
 import { verifyRenderedVideo } from "./render-integrity";
@@ -10,25 +10,19 @@ import { defaultExportResolution, exportCanvasOptions, requestedExportResolution
 import { createSecretScrubber, scrubSecretsFromText } from "./redact";
 import type { ChatMessage, RoleModelConfig, VideoJob } from "./types";
 
-const EXTENDED_PATH = [
-  process.env.HOME ? `${process.env.HOME}/.local/bin` : "",
-  process.env.HOME ? `${process.env.HOME}/.npm-global/bin` : "",
-  "/opt/homebrew/bin",
-  "/usr/local/bin",
-  ...(process.env.PATH || "").split(path.delimiter),
-]
-  .filter((location) => path.isAbsolute(location))
-  .join(path.delimiter);
 
 // The autonomous editor gets a minimal environment: no studio API keys or
 // other secrets from the server process leak into tool calls.
-const AGENT_ENV: NodeJS.ProcessEnv = {
-  PATH: EXTENDED_PATH,
-  HOME: process.env.HOME ?? "",
-  USER: process.env.USER ?? "",
-  LANG: process.env.LANG ?? "en_US.UTF-8",
-  NODE_ENV: "production",
-};
+const AGENT_ENV: NodeJS.ProcessEnv = childEnv({ NODE_ENV: "production" });
+
+// Cutter only runs inside the AI CLI's OS sandbox, which Claude Code and
+// Codex provide on macOS and Linux (including WSL2), not on native Windows.
+// Without it the agent could read or write anywhere, so refuse to start.
+export const CUTTER_UNSUPPORTED_REASON =
+  process.platform === "win32"
+    ? "Cutter (autonomous editing) needs the AI CLI's sandbox, which isn't available on native Windows. " +
+      "Run Nextdraft inside WSL2 to use Cutter; everything else works on Windows."
+    : null;
 
 // Hard ceiling for one autonomous edit (render included).
 const AGENT_TIMEOUT_MS = 45 * 60_000;
@@ -106,6 +100,7 @@ function prepareVideoJob(jobId: string, prepare: () => Promise<void>) {
 }
 
 function videoWorkerSelection(config: RoleModelConfig) {
+  if (CUTTER_UNSUPPORTED_REASON) throw new Error(CUTTER_UNSUPPORTED_REASON);
   if (config.provider === "codex-cli") {
     return { provider: "codex-cli", model: config.model || "default", label: "ChatGPT" } as const;
   }
@@ -280,8 +275,8 @@ function protectedPaths(): string[] {
     path.join(process.cwd(), ".env*"),
     path.join(process.cwd(), "data", "db.json*"),
     path.join(process.cwd(), "data", ".session-token"),
-    path.join(home, "Library", "Application Support", "Nextdraft"),
-    path.join(home, "Library", "Application Support", "AskLibz"),
+    appDataDir("Nextdraft"),
+    appDataDir("AskLibz"),
     path.join(home, ".claude", ".credentials.json"),
     path.join(home, ".claude.json"),
     path.join(home, ".codex", "auth.json"),
@@ -289,7 +284,7 @@ function protectedPaths(): string[] {
 }
 
 function runtimeReads(): string[] {
-  const tools = EXTENDED_PATH.split(path.delimiter).filter(Boolean);
+  const tools = TOOL_DIRS;
   const home = AGENT_ENV.HOME;
   return [
     ...tools,
@@ -334,7 +329,7 @@ function codexCutterArgs(workDir: string, inputs: string[]) {
 }
 
 async function requireClaudeSandboxVersion() {
-  const { stdout } = await promisify(execFile)("claude", ["--version"], {
+  const { stdout } = await execTool("claude", ["--version"], {
     env: AGENT_ENV, timeout: 5000, killSignal: "SIGKILL",
   });
   const version = stdout.match(/^(\d+)\.(\d+)\.(\d+)\b/);
@@ -389,6 +384,10 @@ function spawnVideoWorker(params: {
   exportResolution: ExportResolution;
   worker: ReturnType<typeof videoWorkerSelection>;
 }) {
+  if (CUTTER_UNSUPPORTED_REASON) {
+    failJob(params.jobId, CUTTER_UNSUPPORTED_REASON, []);
+    return;
+  }
   const current = readDb();
   if (!current.videoJobs.some((job) => job.id === params.jobId &&
       job.version === params.version && job.status === "running")) return;
@@ -407,7 +406,7 @@ function spawnVideoWorker(params: {
 
   const tmpDir = path.join(params.workDir, "tmp");
   fs.mkdirSync(tmpDir, { mode: 0o700 });
-  const child = spawn(codex ? "codex" : "claude", args, {
+  const child = spawnTool(codex ? "codex" : "claude", args, {
     cwd: params.workDir,
     stdio: ["ignore", "pipe", "pipe"],
     detached: process.platform !== "win32",
@@ -518,7 +517,7 @@ function spawnVideoWorker(params: {
     }
   };
 
-  child.stdout.on("data", (chunk: Buffer) => {
+  child.stdout!.on("data", (chunk: Buffer) => {
     buffer += chunk.toString("utf-8");
     const lines = buffer.split("\n");
     buffer = lines.pop() ?? "";
@@ -530,7 +529,7 @@ function spawnVideoWorker(params: {
     for (const line of lines) handleEventLine(line);
   });
 
-  child.stderr.on("data", (chunk: Buffer) => {
+  child.stderr!.on("data", (chunk: Buffer) => {
     stderrText = (stderrText + chunk.toString("utf-8")).slice(-32_000);
   });
 
@@ -612,7 +611,7 @@ async function downloadReference(jobId: string, workDir: string, referenceUrl: s
   const url = new URL(referenceUrl);
   if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("Reference URLs must use HTTP or HTTPS.");
   const output = path.join(workDir, "reference.mp4");
-  const child = spawn("yt-dlp", [
+  const child = spawnTool("yt-dlp", [
     "--ignore-config", "--no-plugin-dirs",
     "-f", "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
     "--merge-output-format", "mp4", "--no-warnings", "--no-playlist", "-o", output, "--", url.href,

@@ -15,7 +15,8 @@ describe("local session token", () => {
   it("creates a 256-bit token readable only by the owner and reuses it", () => {
     const t1 = session.getOrCreateSessionToken(root);
     expect(t1).toMatch(/^[a-f0-9]{64}$/);
-    expect(fs.statSync(session.sessionTokenPath(root)).mode & 0o777).toBe(0o600);
+    // Windows has no POSIX file modes; files inherit the profile ACL.
+    if (process.platform !== "win32") expect(fs.statSync(session.sessionTokenPath(root)).mode & 0o777).toBe(0o600);
     expect(session.getOrCreateSessionToken(root)).toBe(t1);
   });
 

@@ -49,9 +49,9 @@ export default function VideoJobCard({
       body: JSON.stringify({ action: "reveal", path: targetPath }),
     });
     if (res.ok) {
-      onToast("Opened in Mac Finder");
+      onToast("Opened in your file manager");
     } else {
-      onToast("Could not open Finder for that path");
+      onToast("Could not open that path");
     }
   };
 
@@ -255,7 +255,7 @@ export default function VideoJobCard({
               onClick={() => handleRevealInFinder(job.outputVideoPath || job.workDir)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-1.5 text-xs font-medium text-primary hover:border-[var(--color-border-emphasized)]"
             >
-              <FolderOpen className="h-3.5 w-3.5" /> Reveal in Finder
+              <FolderOpen className="h-3.5 w-3.5" /> Show in folder
             </button>
             {job.cardId && onOpenPublish && (
               <button

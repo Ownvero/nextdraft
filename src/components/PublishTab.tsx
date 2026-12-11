@@ -285,7 +285,7 @@ export default function PublishTab({
                     />
                     {videoPath && onRevealInFinder && (
                       <Button
-                        label="Finder"
+                        label="Folder"
                         variant="secondary"
                         size="sm"
                         icon={<FolderOpen className="h-3.5 w-3.5" />}

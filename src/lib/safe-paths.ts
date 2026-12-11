@@ -119,6 +119,23 @@ export function isInside(child: string, root: string): boolean {
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
+// App and credential stores inside the home folder.
+const PRIVATE_HOME_DIRS = new Set(["Library", "AppData"]);
+
+/**
+ * External or secondary drives: /Volumes on macOS, /media, /mnt and
+ * /run/media on Linux, any drive other than the system drive on Windows.
+ */
+export function isExternalDrive(real: string, home: string, platform: NodeJS.Platform = process.platform): boolean {
+  if (platform === "win32") {
+    const root = path.win32.parse(real).root.toLowerCase();
+    const systemRoot = path.win32.parse(home).root.toLowerCase();
+    return /^[a-z]:\\$/.test(root) && root !== systemRoot;
+  }
+  const mounts = platform === "darwin" ? ["/Volumes"] : ["/media", "/mnt", "/run/media"];
+  return mounts.some((mount) => real.startsWith(mount + "/"));
+}
+
 /** A footage folder the user picked: real directory inside their home, not a hidden or Library folder. */
 export function resolveSafeDirectory(rawPath: unknown): string {
   if (typeof rawPath !== "string" || !path.isAbsolute(rawPath.trim())) {
@@ -132,13 +149,13 @@ export function resolveSafeDirectory(rawPath: unknown): string {
   }
   if (!fs.statSync(real).isDirectory()) throw new UnsafePathError("Not a folder.");
   const home = fs.realpathSync(os.homedir());
-  const volumes = "/Volumes";
   const rel = path.relative(home, real);
   const inHome = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-  const onVolume = real.startsWith(volumes + path.sep);
-  if (!inHome && !onVolume) throw new UnsafePathError("Footage folders must be inside your home folder or an external drive.");
-  if (inHome && rel.split(path.sep).some((seg) => seg.startsWith(".") || seg === "Library")) {
-    throw new UnsafePathError("Hidden and Library folders can't be used as footage folders.");
+  if (!inHome && !isExternalDrive(real, home)) {
+    throw new UnsafePathError("Footage folders must be inside your home folder or an external drive.");
+  }
+  if (inHome && rel.split(path.sep).some((seg) => seg.startsWith(".") || PRIVATE_HOME_DIRS.has(seg))) {
+    throw new UnsafePathError("Hidden and app-data folders (Library, AppData) can't be used as footage folders.");
   }
   return real;
 }
