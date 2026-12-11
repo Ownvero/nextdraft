@@ -58,6 +58,25 @@ jobs:
         run: npm run build
       - name: Server smoke test
         run: node scripts/ci-smoke.mjs
+      - name: Setup script and shortcuts
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then node scripts/setup.mjs --no-shortcut; else node scripts/setup.mjs; fi
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            powershell -NoProfile -Command "if (!(Test-Path (Join-Path ([Environment]::GetFolderPath('Desktop')) 'Nextdraft.lnk'))) { exit 1 }"
+          elif [ "$RUNNER_OS" = "Linux" ]; then
+            test -f "$HOME/.local/share/applications/nextdraft.desktop"
+          fi
+      - name: Launcher (npm run app)
+        env:
+          NEXTDRAFT_NO_BROWSER: "1"
+          PORT: "3125"
+        run: |
+          node scripts/launch.mjs > launch.log 2>&1 &
+          for i in $(seq 1 120); do grep -q "Nextdraft is ready" launch.log && break; sleep 1; done
+          grep -q "Nextdraft is ready" launch.log || { cat launch.log; exit 1; }
+          node scripts/launch.mjs | tee second.log
+          grep -q "already running" second.log
+          ! grep -q "nd_token=" launch.log second.log
       - name: Audit dependencies
         if: runner.os == 'Linux'
         run: npm audit --audit-level=high

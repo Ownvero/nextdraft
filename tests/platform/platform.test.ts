@@ -174,3 +174,30 @@ describe("buildAssSubtitles", () => {
     expect(fs.statSync(path.join(dir, "out.mp4")).size).toBeGreaterThan(1000);
   });
 });
+
+describe.runIf(process.platform === "win32")("Windows npm shims", () => {
+  it("runs a .cmd shim without cmd.exe, so prompt text is never a command", async () => {
+    const { execTool } = await import("../../src/lib/platform");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nd-shim-"));
+    fs.mkdirSync(path.join(dir, "node_modules", "fake-cli"), { recursive: true });
+    const marker = path.join(dir, "pwned.txt");
+    fs.writeFileSync(
+      path.join(dir, "node_modules", "fake-cli", "cli.js"),
+      "process.stdout.write(JSON.stringify(process.argv.slice(2)));\n",
+    );
+    fs.writeFileSync(path.join(dir, "fake-cli.cmd"), [
+      "@ECHO off",
+      "SETLOCAL",
+      "CALL :find_dp0",
+      'IF EXIST "%dp0%\\node.exe" ( SET "_prog=%dp0%\\node.exe" ) ELSE ( SET "_prog=node" )',
+      'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\fake-cli\\cli.js" %*',
+      ":find_dp0",
+      "SET dp0=%~dp0",
+      "EXIT /b",
+    ].join("\r\n"));
+    const hostile = `hi" & echo pwned > "${marker}" & rem %PATH% | ^`;
+    const { stdout } = await execTool(path.join(dir, "fake-cli.cmd"), ["-p", hostile]);
+    expect(JSON.parse(stdout)).toEqual(["-p", hostile]);
+    expect(fs.existsSync(marker)).toBe(false);
+  });
+});

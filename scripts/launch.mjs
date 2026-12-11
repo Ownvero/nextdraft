@@ -50,6 +50,8 @@ async function portInUse() {
 }
 
 function openBrowser(url) {
+  // NEXTDRAFT_NO_BROWSER=1: headless use (CI); don't open or print the link.
+  if (process.env.NEXTDRAFT_NO_BROWSER === "1") return Promise.resolve();
   // No shell: the URL is passed as a single argument.
   const [cmd, args] =
     process.platform === "win32"
