@@ -1,3 +1,5 @@
+import type { ChatFile } from "./attachment-types";
+
 import type { ExportResolution } from "./export-resolution";
 
 export type Platform = "youtube" | "instagram" | "tiktok" | "twitter";
@@ -162,6 +164,7 @@ export interface ChatMessage {
     footagePaths?: string[];
     referencePath?: string;
     referenceUrl?: string;
+    files?: ChatFile[];
   };
   createdAt: string;
 }

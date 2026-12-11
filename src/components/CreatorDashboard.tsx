@@ -9,6 +9,7 @@ import {
   Calendar,
   Check,
   CheckCircle2,
+  FileText,
   Film,
   Flame,
   FolderOpen,
@@ -48,6 +49,7 @@ import ScriptsPanel, {
 import PluginsTab from "./PluginsTab";
 import HomeDashboard from "./HomeDashboard";
 import OnboardingWizard from "./OnboardingWizard";
+import { FILES_ONLY_PROMPT, MAX_ATTACHMENT_BYTES, MAX_FILES_PER_MESSAGE, attachmentTypeError, type ChatFile } from "@/lib/attachment-types";
 import { routeProjectChat } from "@/lib/chat-routing";
 import { rebaseSettings, settingsPatch } from "@/lib/settings-patch";
 import type {
@@ -308,7 +310,11 @@ export default function CreatorDashboard() {
   const [chatReferencePath, setChatReferencePath] = useState("");
   const [chatReferenceUrl, setChatReferenceUrl] = useState("");
   const [showRefUrlInput, setShowRefUrlInput] = useState(false);
-  const [chatPicking, setChatPicking] = useState<null | "files" | "folder" | "ref">(null);
+  const [chatPicking, setChatPicking] = useState<null | "files" | "folder" | "ref" | "documents">(null);
+  // Files waiting to be sent. Each belongs to the project it was attached in.
+  const [chatFiles, setChatFiles] = useState<(ChatFile & { cardId: string })[]>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(0);
+  const [draggingFiles, setDraggingFiles] = useState(false);
   const [inspectorRevision, setInspectorRevision] = useState("");
   const [revisingInspector, setRevisingInspector] = useState(false);
   const [retryingCutter, setRetryingCutter] = useState(false);
@@ -641,17 +647,87 @@ export default function CreatorDashboard() {
     }
   };
 
+  // `requests` build one upload each: a picked path, or a dropped or pasted file.
+  const attachFiles = async (cardId: string, requests: { query: string; init: RequestInit }[]) => {
+    const room = MAX_FILES_PER_MESSAGE - chatFiles.filter((f) => f.cardId === cardId).length;
+    if (requests.length > room) showToast(`Attach up to ${MAX_FILES_PER_MESSAGE} files per message`);
+    const batch = requests.slice(0, Math.max(0, room));
+    if (!batch.length) return;
+    setChatError(null);
+    setUploadingFiles((n) => n + batch.length);
+    for (const { query, init } of batch) {
+      try {
+        const res = await fetch(`/api/chat/attachments?cardId=${encodeURIComponent(cardId)}&${query}`, { method: "POST", ...init });
+        const json = (await res.json()) as { file?: ChatFile; error?: string };
+        if (!res.ok || !json.file) throw new Error(json.error || "Could not attach that file");
+        const file = json.file;
+        setChatFiles((prev) => [...prev, { ...file, cardId }]);
+      } catch (err) {
+        setChatError(err instanceof Error ? err.message : "Could not attach that file");
+      } finally {
+        setUploadingFiles((n) => n - 1);
+      }
+    }
+  };
+
+  const handlePickDocuments = async () => {
+    if (!activeCard) return;
+    const cardId = activeCard.id;
+    setChatPicking("documents");
+    let paths: string[] = [];
+    try {
+      const res = await fetch("/api/video/pick-local", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mode: "documents", promptText: "Attach images or documents" }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json.error || "File picker failed");
+      if (!json.canceled && Array.isArray(json.paths)) paths = json.paths;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not open the file picker");
+    } finally {
+      setChatPicking(null);
+    }
+    await attachFiles(cardId, paths.map((path) => ({
+      query: "source=picker",
+      init: { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path }) },
+    })));
+  };
+
+  const attachBrowserFiles = (files: File[]) => {
+    if (!activeCard) return;
+    const problem = files
+      .map((f) => attachmentTypeError(f.name) || (f.size > MAX_ATTACHMENT_BYTES ? `"${f.name}" is larger than 25 MB.` : null))
+      .find(Boolean);
+    if (problem) setChatError(problem);
+    const ok = files.filter((f) => !attachmentTypeError(f.name) && f.size <= MAX_ATTACHMENT_BYTES);
+    if (ok.length && !problem) {
+      void attachFiles(activeCard.id, ok.map((file) => ({
+        query: `filename=${encodeURIComponent(file.name)}`,
+        init: { headers: { "Content-Type": "application/octet-stream" }, body: file },
+      })));
+    }
+  };
+
+  const removeChatFile = (file: ChatFile & { cardId: string }) => {
+    setChatFiles((prev) => prev.filter((f) => f.id !== file.id));
+    fetch(`/api/chat/attachments?cardId=${encodeURIComponent(file.cardId)}&id=${file.id}`, { method: "DELETE" }).catch(() => {});
+  };
+
   const handleSendToDirector = async (customPrompt?: string) => {
-    const text = (customPrompt ?? prompt).trim();
-    if (!text || sending || !activeCard) return;
+    const files = customPrompt ? [] : chatFiles.filter((f) => f.cardId === activeCard?.id);
+    const text = (customPrompt ?? prompt).trim() || (files.length ? FILES_ONLY_PROMPT : "");
+    if (!text || sending || uploadingFiles > 0 || !activeCard) return;
 
     const attachmentsPayload =
       !customPrompt &&
-      (chatFootagePaths.length > 0 || chatReferencePath || chatReferenceUrl.trim())
+      (chatFootagePaths.length > 0 || chatReferencePath || chatReferenceUrl.trim() || files.length > 0)
         ? {
             footagePaths: chatFootagePaths.length ? chatFootagePaths : undefined,
             referencePath: chatReferencePath || undefined,
             referenceUrl: chatReferenceUrl.trim() || undefined,
+            files: files.length ? files.map(({ id, name, kind }) => ({ id, name, kind })) : undefined,
           }
         : undefined;
 
@@ -660,6 +736,7 @@ export default function CreatorDashboard() {
       hasProjectVideo: Boolean(data?.videoJobs?.some((job) => job.cardId === activeCard.id)),
       hasFootage: Boolean(attachmentsPayload?.footagePaths?.length),
       hasReference: Boolean(attachmentsPayload?.referencePath || attachmentsPayload?.referenceUrl),
+      hasFiles: files.length > 0,
     });
     const optimisticId = `optimistic-${Date.now()}`;
     setSending(true);
@@ -672,11 +749,13 @@ export default function CreatorDashboard() {
       setChatReferencePath("");
       setChatReferenceUrl("");
       setShowRefUrlInput(false);
+      setChatFiles((prev) => prev.filter((f) => !files.includes(f)));
     }
 
     // Auto-name brand-new generic "Project N" cards from the first prompt
     if (/^Project \d+$/i.test(activeCard.title) && text.length > 4) {
-      const smartTitle = text.length > 44 ? `${text.slice(0, 41)}...` : text;
+      const subject = text === FILES_ONLY_PROMPT && files.length ? files[0].name : text;
+      const smartTitle = subject.length > 44 ? `${subject.slice(0, 41)}...` : subject;
       fetch("/api/cards", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -718,8 +797,10 @@ export default function CreatorDashboard() {
       const json = await res.json();
       if (!res.ok) {
         setChatError(json.error || "Director request failed");
-        if (res.status === 409 && !customPrompt) {
-          setPrompt(text);
+        // Refused before anything was sent: give the message back to edit.
+        if ([400, 404, 409].includes(res.status) && !customPrompt) {
+          setPrompt(prompt);
+          setChatFiles((prev) => [...files, ...prev]);
           setChatFootagePaths(attachmentsPayload?.footagePaths ?? []);
           setChatReferencePath(attachmentsPayload?.referencePath ?? "");
           setChatReferenceUrl(attachmentsPayload?.referenceUrl ?? "");
@@ -1600,7 +1681,22 @@ export default function CreatorDashboard() {
                 </section>
 
                 {/* PROJECT CHAT THREAD (Strictly scoped to this project!) */}
-                <section className="hud-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
+                <section className="hud-panel flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl"
+                  onDragOver={(e) => {
+                    if (!e.dataTransfer.types.includes("Files")) return;
+                    e.preventDefault();
+                    setDraggingFiles(true);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDraggingFiles(false);
+                  }}
+                  onDrop={(e) => {
+                    if (!e.dataTransfer.types.includes("Files")) return;
+                    e.preventDefault();
+                    setDraggingFiles(false);
+                    attachBrowserFiles(Array.from(e.dataTransfer.files));
+                  }}
+                >
                   <div className="flex-1 space-y-4 overflow-y-auto p-4">
                     {projectMessages.length === 0 ? (
                       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -1671,6 +1767,19 @@ export default function CreatorDashboard() {
                                     >
                                       <Film className="h-3 w-3" />
                                       {p.replace(/\/+$/, "").split("/").pop()}
+                                    </span>
+                                  ))}
+                                  {(m.attachments.files || []).map((f) => f.kind === "image" ? (
+                                    <img
+                                      key={f.id}
+                                      src={`/api/chat/attachments?cardId=${encodeURIComponent(activeCard.id)}&id=${f.id}`}
+                                      alt={f.name}
+                                      title={f.name}
+                                      className="max-h-40 max-w-full rounded-lg object-contain"
+                                    />
+                                  ) : (
+                                    <span key={f.id} className="inline-flex items-center gap-1 rounded bg-black/20 px-1.5 py-0.5">
+                                      <FileText className="h-3 w-3" /> {f.name}
                                     </span>
                                   ))}
                                   {m.attachments.referenceUrl && (
@@ -1765,20 +1874,47 @@ export default function CreatorDashboard() {
                       </div>
                     )}
 
-                    {chatError && (
-                      <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-[var(--color-text-error)]">
-                        {chatError}
-                      </div>
-                    )}
                     <div ref={chatEndRef} />
                   </div>
 
                   {/* DIRECTOR PROMPT BAR */}
                   <div className="border-t border-[var(--color-border)] bg-[var(--color-background-surface)] p-3">
+                    {chatError && (
+                      <div role="alert" className="mb-2 rounded-xl border border-red-500/30 bg-red-500/10 px-3.5 py-2.5 text-xs text-[var(--color-text-error)]">
+                        {chatError}
+                      </div>
+                    )}
                     {(chatFootagePaths.length > 0 ||
                       chatReferencePath ||
-                      chatReferenceUrl) && (
-                      <div className="mb-2 flex flex-wrap gap-1.5 text-[11px]">
+                      chatReferenceUrl ||
+                      uploadingFiles > 0 ||
+                      chatFiles.some((f) => f.cardId === activeCard.id)) && (
+                      <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {chatFiles.filter((f) => f.cardId === activeCard.id).map((f) => (
+                          <span
+                            key={f.id}
+                            className="inline-flex max-w-[240px] items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-background-muted)] px-2 py-0.5 text-primary"
+                          >
+                            {f.kind === "image" ? (
+                              <img
+                                src={`/api/chat/attachments?cardId=${encodeURIComponent(f.cardId)}&id=${f.id}`}
+                                alt=""
+                                className="h-6 w-6 rounded object-cover"
+                              />
+                            ) : (
+                              <FileText className="h-3 w-3 shrink-0" />
+                            )}
+                            <span className="truncate" title={f.name}>{f.name}</span>
+                            <button type="button" aria-label={`Remove ${f.name}`} onClick={() => removeChatFile(f)}>
+                              <X className="h-3 w-3 hover:text-[var(--color-text-error)]" />
+                            </button>
+                          </span>
+                        ))}
+                        {uploadingFiles > 0 && (
+                          <span className="inline-flex items-center gap-1 text-secondary">
+                            <RefreshCw className="h-3 w-3 animate-spin" /> Reading file...
+                          </span>
+                        )}
                         {chatFootagePaths.map((p) => (
                           <span
                             key={p}
@@ -1849,12 +1985,18 @@ export default function CreatorDashboard() {
                       <input
                         value={prompt}
                         onChange={(e) => setPrompt(e.target.value)}
-                        placeholder="Message Director, or attach footage to edit..."
+                        onPaste={(e) => {
+                          const pasted = Array.from(e.clipboardData.files);
+                          if (!pasted.length) return;
+                          e.preventDefault();
+                          attachBrowserFiles(pasted);
+                        }}
+                        placeholder={draggingFiles ? "Drop to attach..." : "Message Director, or attach files or footage..."}
                         className="flex-1 bg-transparent px-1.5 py-1 text-sm text-primary outline-none placeholder:text-secondary"
                       />
                       <button
                         type="submit"
-                        disabled={sending || !prompt.trim()}
+                        disabled={sending || uploadingFiles > 0 || (!prompt.trim() && !chatFiles.some((f) => f.cardId === activeCard.id))}
                         className="hud-cta inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold disabled:opacity-40"
                       >
                         <Send className="h-3.5 w-3.5" /> Send
@@ -1862,6 +2004,15 @@ export default function CreatorDashboard() {
                     </form>
 
                     <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[var(--color-border)] pt-2">
+                      <button
+                        type="button"
+                        onClick={handlePickDocuments}
+                        disabled={chatPicking !== null}
+                        title="Images, PDF, Word, TXT, MD or CSV for your agents to read. They are sent to your chosen AI."
+                        className="inline-flex items-center gap-1 rounded-md border border-[var(--color-border)] bg-[var(--color-background-muted)] px-2 py-1 text-[11px] text-primary hover:border-[var(--color-border-emphasized)]"
+                      >
+                        <FileText className="h-3 w-3 text-primary" /> + File
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleChatPick("files")}

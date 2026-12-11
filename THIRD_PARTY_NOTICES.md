@@ -1,10 +1,16 @@
 # Third-party notices
 
 Nextdraft is MIT licensed (see LICENSE). It is installed with `npm ci`, which downloads the
-runtime dependencies below from the npm registry; Nextdraft does not vendor or modify them.
+runtime dependencies below from the npm registry. The only bundled library is the PDF reader
+described under "Bundled code"; Nextdraft does not modify any of them.
 Each package is used under its own licence, available in `node_modules/<package>/`.
 `npm run sbom` regenerates the production CycloneDX inventory from `package-lock.json`, including
 optional platform-specific packages. Update these notices when the dependency graph changes.
+
+## Bundled code
+
+`vendor/pdfjs/pdfjs.mjs` is Mozilla PDF.js 6.5.438 (Apache-2.0, https://github.com/mozilla/pdf.js) as
+built by unpdf 3.0.0 (MIT, https://github.com/unjs/unpdf). Licences are in `vendor/pdfjs/`.
 
 ## Runtime dependencies (production, including transitive)
 

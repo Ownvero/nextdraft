@@ -35,8 +35,10 @@ export function routeProjectChat(params: {
   hasProjectVideo: boolean;
   hasFootage?: boolean;
   hasReference?: boolean;
+  /** Images or documents attached for an agent to read. */
+  hasFiles?: boolean;
 }): ChatIntent {
-  const { prompt, role, hasProjectVideo, hasFootage, hasReference } = params;
+  const { prompt, role, hasProjectVideo, hasFootage, hasReference, hasFiles } = params;
   // Only an address at the start of a message selects an agent. Handles and
   // agent names inside a brief are part of the content.
   const mention = prompt.match(/^@([a-z]+)(?=[\s,:]|$)/i);
@@ -71,6 +73,8 @@ export function routeProjectChat(params: {
     if (directScriptRequest) return { action: "chat", role: "scriptwriter" };
   }
   if (hasFootage) return { action: "create", role: "editor" };
+  // Files alone are for an agent to read, not a render request.
+  if (hasFiles && !hasReference) return { action: "chat", role: explicitRole ?? "chief" };
   if (hasProjectVideo) {
     if (RETRY.test(request) && !hasReference) return { action: "retry", role: "editor" };
     if (explicitlyNewVideo) return { action: "create", role: "editor" };

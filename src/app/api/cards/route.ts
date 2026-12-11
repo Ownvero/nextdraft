@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { deleteProjectAttachments } from "@/lib/attachments";
 import { addCard, readDb, writeDb } from "@/lib/store";
 import type { ContentCard } from "@/lib/types";
 
@@ -51,7 +52,9 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: "Card id required" }, { status: 400 });
   }
   const db = readDb();
+  const existed = db.cards.some((c) => c.id === id);
   db.cards = db.cards.filter((c) => c.id !== id);
   writeDb(db);
+  if (existed) deleteProjectAttachments(id);
   return NextResponse.json({ ok: true });
 }

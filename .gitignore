@@ -9,6 +9,7 @@ data/db.json.tmp
 data/brain/*.md
 data/custom/
 data/media/
+data/attachments/
 data/video-jobs/
 scripts/render-captions
 __pycache__/

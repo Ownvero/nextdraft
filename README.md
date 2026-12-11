@@ -45,6 +45,7 @@
 **Also included**
 
 - **First-run setup guide** for your studio profile, AI engine, Brand Brain and social handles.
+- **Files in chat.** Attach images, PDFs, Word and text files for your agents to read (**+ File**, drag and drop, or paste). They are stored in `data/attachments/`, sent to the AI provider you chose, and deleted with the project. Images need a signed-in CLI (Claude, ChatGPT or Antigravity).
 - **Viral Lab** for hook and angle research.
 - **Reviewable updates** from **Models → Software Updates** or `./update.sh` for Git installations.
 - **Runs on macOS (Apple silicon and Intel), Windows 10/11 and Linux.** A native `Nextdraft.app` on Mac; a Desktop and Start-menu shortcut on Windows; an applications-menu entry on Linux.
@@ -159,7 +160,7 @@ Git installations check the Ownvero `main` branch for updates. Stop active edits
 - **In the app:** **Models → Software Updates → Install Update** shows the incoming changes with a link to the full diff. The updater applies the exact reviewed commit when it is a fast-forward and installs changed dependencies from the lockfile with lifecycle scripts disabled.
 - **In a terminal:** `./update.sh` shows the same summary and asks before applying.
 - **Installed from a ZIP, or blocked by "local edits" after editing an agent or skill?** [Run the one-time fix](docs/GETTING_STARTED.md#if-software-updates-wont-install) to get in-app updates and keep your data and edits.
-- **From a newer archive:** Verify and unpack the new archive in a separate directory. Quit Nextdraft and copy your `data/db.json`, `data/brain/`, `data/custom/`, `data/media/`, `data/video-jobs/` and local `.env.local` if present. If you edited files in `data/personas/` or `data/skills/`, copy those into `data/custom/personas/` or `data/custom/skills/`. Keep referenced source footage at its existing path. Run setup, then launch the new copy and verify your projects before removing the old directory.
+- **From a newer archive:** Verify and unpack the new archive in a separate directory. Quit Nextdraft and copy your `data/db.json`, `data/brain/`, `data/custom/`, `data/attachments/`, `data/media/`, `data/video-jobs/` and local `.env.local` if present. If you edited files in `data/personas/` or `data/skills/`, copy those into `data/custom/personas/` or `data/custom/skills/`. Keep referenced source footage at its existing path. Run setup, then launch the new copy and verify your projects before removing the old directory.
 
 The updater checks for tracked edits and refuses to overwrite ignored files. A dependency installation failure attempts to restore the prior commit and reinstall its dependencies. Follow the error message if either recovery step fails. Restart the studio after an update.
 

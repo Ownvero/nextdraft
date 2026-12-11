@@ -13,6 +13,8 @@ async function runCliProcess(
   args: string[] | ((workDir: string) => string[]),
   timeoutMs: number,
   resultFile?: string,
+  /** Text for the CLI's stdin, read after `args` has run. */
+  getInput?: () => string | undefined,
 ): Promise<{ stdout: string }> {
   const workDir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "nextdraft-agent-")));
   const cleanup = () => fs.rmSync(workDir, { force: true, recursive: true });
@@ -24,13 +26,14 @@ async function runCliProcess(
     throw err;
   }
 
+  const input = getInput?.();
   return new Promise((resolve, reject) => {
     let child: ReturnType<typeof spawnTool>;
     try {
       child = spawnTool(bin, cliArgs, {
         cwd: workDir,
         // CLI diagnostics can contain opaque subscription credentials.
-        stdio: ["ignore", "pipe", "ignore"],
+        stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
         detached: process.platform !== "win32",
         env: childEnv({ TMPDIR: workDir, NODE_ENV: "production" }),
       });
@@ -38,6 +41,12 @@ async function runCliProcess(
       cleanup();
       reject(err);
       return;
+    }
+
+    if (input !== undefined) {
+      // A CLI that exits early closes the pipe; its exit code reports why.
+      child.stdin!.on("error", () => {});
+      child.stdin!.end(input);
     }
 
     let stdout = "";
@@ -87,6 +96,10 @@ export interface LlmCallOptions {
   userPrompt: string;
   maxTokens?: number;
   imagePaths?: string[];
+  /** Text of attached documents. Too long for a command line, so CLIs get it another way. */
+  documents?: string;
+  /** Attached files can come from anyone, so this turn may not open web pages. */
+  hasAttachedFiles?: boolean;
 }
 
 export interface LlmCallResult {
@@ -237,7 +250,9 @@ async function callProvider(
       model,
       opts.systemPrompt,
       opts.userPrompt,
-      opts.imagePaths
+      opts.imagePaths,
+      opts.documents,
+      opts.hasAttachedFiles
     );
   }
   if (provider === "codex-cli") {
@@ -245,7 +260,9 @@ async function callProvider(
       model,
       opts.systemPrompt,
       opts.userPrompt,
-      opts.imagePaths
+      opts.imagePaths,
+      opts.documents,
+      opts.hasAttachedFiles
     );
   }
   if (provider === "antigravity-cli") {
@@ -253,15 +270,18 @@ async function callProvider(
       model,
       opts.systemPrompt,
       opts.userPrompt,
-      opts.imagePaths
+      opts.imagePaths,
+      opts.documents
     );
   }
+  const userPrompt = opts.documents ? `${opts.userPrompt}\n\n${opts.documents}` : opts.userPrompt;
   if (provider === "ollama") {
     return callOllama(
       settings.ollamaBaseUrl || "http://localhost:11434",
       model,
       opts.systemPrompt,
-      opts.userPrompt
+      userPrompt,
+      Boolean(opts.documents)
     );
   }
 
@@ -280,7 +300,7 @@ async function callProvider(
       apiKey,
       model,
       opts.systemPrompt,
-      opts.userPrompt,
+      userPrompt,
       maxTokens,
       settings.promptCachingEnabled
     );
@@ -290,7 +310,7 @@ async function callProvider(
       apiKey,
       model,
       opts.systemPrompt,
-      opts.userPrompt,
+      userPrompt,
       maxTokens
     );
   }
@@ -306,7 +326,7 @@ async function callProvider(
     apiKey,
     model,
     opts.systemPrompt,
-    opts.userPrompt,
+    userPrompt,
     maxTokens
   );
 }
@@ -467,7 +487,8 @@ async function callOllama(
   baseUrl: string,
   model: string,
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  longPrompt = false
 ): Promise<LlmCallResult> {
   const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/chat`, {
     method: "POST",
@@ -475,6 +496,8 @@ async function callOllama(
     body: JSON.stringify({
       model,
       stream: false,
+      // Ollama silently drops the start of a prompt that outgrows its small default window.
+      ...(longPrompt ? { options: { num_ctx: 16_384 } } : {}),
       messages: [
         { role: "system", content: systemPrompt },
         { role: "user", content: userPrompt },
@@ -499,9 +522,9 @@ async function callOllama(
   };
 }
 
-function copyStoryboards(workDir: string, imagePaths: string[] = []): string[] {
+function copyImages(workDir: string, imagePaths: string[] = []): string[] {
   return imagePaths.filter((image) => fs.existsSync(image)).map((image, index) => {
-    const destination = path.join(workDir, `storyboard-${index}.jpg`);
+    const destination = path.join(workDir, `image-${index + 1}${path.extname(image).toLowerCase() || ".jpg"}`);
     fs.copyFileSync(image, destination, fs.constants.COPYFILE_EXCL);
     return destination;
   });
@@ -511,23 +534,28 @@ async function callClaudeCli(
   model: string,
   systemPrompt: string,
   userPrompt: string,
-  imagePaths?: string[]
+  imagePaths?: string[],
+  documents?: string,
+  hasAttachedFiles = false
 ): Promise<LlmCallResult> {
+  let input: string | undefined;
+  const webTools = hasAttachedFiles ? "WebSearch" : "WebSearch,WebFetch";
   const args = (workDir: string) => {
-    const localImages = copyStoryboards(workDir, imagePaths);
+    const localImages = copyImages(workDir, imagePaths);
     const augmented = localImages.length
-      ? `${userPrompt}\n\nRead these prepared storyboards before answering:\n${localImages.join("\n")}`
+      ? `${userPrompt}\n\nRead these prepared images before answering:\n${localImages.join("\n")}`
       : userPrompt;
+    if (documents) input = `${augmented}\n\n${documents}`;
     const flags = [
-      "-p", augmented, "--append-system-prompt",
-      `${systemPrompt}\n\n[SPEED & TOOL BUDGET]: Use at most two tool calls, then write your response.`,
+      "-p", ...(documents ? [] : [augmented]), "--append-system-prompt",
+      `${systemPrompt}\n\n[SPEED & TOOL BUDGET]: Use at most ${Math.max(2, localImages.length + 1)} tool calls, then write your response.`,
       "--output-format", "text",
       "--safe-mode", "--setting-sources", "", "--no-session-persistence",
       "--permission-mode", "dontAsk",
       "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
-      "--tools", "Read,WebSearch,WebFetch",
+      "--tools", `Read,${webTools}`,
       "--disallowedTools", "mcp__*",
-      "--allowedTools", "WebSearch,WebFetch",
+      "--allowedTools", webTools,
       "--settings", JSON.stringify({
         disableAllHooks: true,
         permissions: { blockReadsOutsideWorkingDirectories: true, blockWritesOutsideWorkingDirectories: true },
@@ -542,7 +570,7 @@ async function callClaudeCli(
     model === "haiku" ||
     model.startsWith("claude-");
   try {
-    const { stdout } = await runCliProcess("claude", args, 240_000);
+    const { stdout } = await runCliProcess("claude", args, 240_000, undefined, () => input);
     return {
       text: stdout.trim(),
       provider: "claude-cli",
@@ -569,7 +597,9 @@ async function callCodexCli(
   model: string,
   systemPrompt: string,
   userPrompt: string,
-  imagePaths?: string[]
+  imagePaths?: string[],
+  documents?: string,
+  hasAttachedFiles = false
 ): Promise<LlmCallResult> {
   const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}`;
   const resultFile = "reply.txt";
@@ -589,16 +619,18 @@ async function callCodexCli(
       "-c", "permissions.chat.network.enabled=false",
       "-c", 'approval_policy="never"',
       "-c", 'model_reasoning_effort="low"',
-      "-c", 'web_search="live"',
+      // "cached" searches without visiting pages, so a file can't send data to one.
+      "-c", `web_search="${hasAttachedFiles ? "cached" : "live"}"`,
       "-o", path.join(workDir, resultFile),
     ];
     for (const img of (imagePaths || []).filter((p) => fs.existsSync(p))) flags.push("-i", img);
     if (validCodexModel) flags.push("--model", model);
-    return [...flags, combined];
+    return [...flags, documents ? "-" : combined];
   };
 
   try {
-    const { stdout } = await runCliProcess("codex", args, 120_000, resultFile);
+    const { stdout } = await runCliProcess("codex", args, hasAttachedFiles ? 240_000 : 120_000, resultFile,
+      () => (documents ? `${combined}\n\n${documents}` : undefined));
     return {
       text: stdout.trim(),
       provider: "codex-cli",
@@ -625,15 +657,19 @@ async function callAntigravityCli(
   model: string,
   systemPrompt: string,
   userPrompt: string,
-  imagePaths?: string[]
+  imagePaths?: string[],
+  documents?: string
 ): Promise<LlmCallResult> {
   const validModel = Boolean(model) && model !== "default" && !model.includes("demo");
   const args = (workDir: string) => {
-    const localImages = copyStoryboards(workDir, imagePaths);
+    const localImages = copyImages(workDir, imagePaths);
     const imageNote = localImages.length
-      ? `\n\nRead these prepared storyboards before answering:\n${localImages.join("\n")}`
+      ? `\n\nRead these prepared images before answering:\n${localImages.join("\n")}`
       : "";
-    const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}${imageNote}`;
+    const documentFile = path.join(workDir, "attached-documents.txt");
+    if (documents) fs.writeFileSync(documentFile, documents, { mode: 0o600 });
+    const documentNote = documents ? `\n\nRead the attached documents before answering:\n${documentFile}` : "";
+    const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}${imageNote}${documentNote}`;
     const flags = ["--mode", "default", "--sandbox", "-p", combined];
     if (validModel) flags.push("--model", model);
     return flags;

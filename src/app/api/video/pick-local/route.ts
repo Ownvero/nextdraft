@@ -2,14 +2,16 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
+import { ATTACHMENT_EXTS } from "../../../../lib/attachment-types";
 import { childEnv, execTool, findExecutable } from "../../../../lib/platform";
 
 export const dynamic = "force-dynamic";
 
-type PickMode = "file" | "files" | "folder";
+type PickMode = "file" | "files" | "folder" | "documents";
 
 const VIDEO_EXTS = ["mp4", "mov", "m4v", "mkv", "webm"];
 const MEDIA_EXTS = [...VIDEO_EXTS, "jpg", "jpeg", "png", "heic", "webp", "mp3", "wav", "m4a", "aac"];
+const DOCUMENT_PICK_EXTS = ATTACHMENT_EXTS.map((ext) => ext.slice(1));
 const PICK_TIMEOUT_MS = 5 * 60_000;
 
 class PickerUnavailableError extends Error {}
@@ -21,6 +23,11 @@ function isCancel(err: unknown): boolean {
   return e?.code === 1;
 }
 
+function filterFor(mode: PickMode): { exts: string[]; label: string } {
+  if (mode === "documents") return { exts: DOCUMENT_PICK_EXTS, label: "Images and documents" };
+  return mode === "files" ? { exts: MEDIA_EXTS, label: "Media" } : { exts: VIDEO_EXTS, label: "Video" };
+}
+
 async function pickMac(mode: PickMode, prompt: string): Promise<string> {
   let script = "";
   if (mode === "folder") {
@@ -29,10 +36,13 @@ async function pickMac(mode: PickMode, prompt: string): Promise<string> {
       set chosenFolder to choose folder with prompt "${prompt}"
       return POSIX path of chosenFolder
     `;
-  } else if (mode === "files") {
+  } else if (mode === "files" || mode === "documents") {
+    const types = mode === "documents"
+      ? DOCUMENT_PICK_EXTS.map((ext) => `"${ext}"`).join(", ")
+      : '"public.movie", "mp4", "mov", "m4v", "mkv", "webm", "public.image", "public.audio"';
     script = `
       tell application "System Events" to activate
-      set chosenFiles to choose file with prompt "${prompt}" of type {"public.movie", "mp4", "mov", "m4v", "mkv", "webm", "public.image", "public.audio"} with multiple selections allowed
+      set chosenFiles to choose file with prompt "${prompt}" of type {${types}} with multiple selections allowed
       set outList to {}
       repeat with f in chosenFiles
         set end of outList to POSIX path of f
@@ -52,8 +62,8 @@ async function pickMac(mode: PickMode, prompt: string): Promise<string> {
 }
 
 async function pickWindows(mode: PickMode, prompt: string): Promise<string> {
-  const exts = mode === "files" ? MEDIA_EXTS : VIDEO_EXTS;
-  const filter = `${mode === "files" ? "Media" : "Video"}|${exts.map((e) => `*.${e}`).join(";")}|All files|*.*`;
+  const { exts, label } = filterFor(mode);
+  const filter = `${label}|${exts.map((e) => `*.${e}`).join(";")}|All files|*.*`;
   // Title, mode and filter arrive as environment variables so nothing the
   // browser sends is ever parsed as PowerShell.
   const script = [
@@ -67,7 +77,7 @@ async function pickWindows(mode: PickMode, prompt: string): Promise<string> {
     "} else {",
     "  $d = New-Object System.Windows.Forms.OpenFileDialog",
     "  $d.Title = $env:ND_PICK_TITLE; $d.Filter = $env:ND_PICK_FILTER",
-    "  $d.Multiselect = ($env:ND_PICK_MODE -eq 'files')",
+    "  $d.Multiselect = ($env:ND_PICK_MODE -in 'files','documents')",
     "  if ($d.ShowDialog($owner) -eq 'OK') { $d.FileNames | ForEach-Object { [Console]::Out.WriteLine($_) } }",
     "}",
     "$owner.Dispose()",
@@ -84,15 +94,16 @@ async function pickWindows(mode: PickMode, prompt: string): Promise<string> {
 }
 
 async function pickLinux(mode: PickMode, prompt: string): Promise<string> {
-  const exts = mode === "files" ? MEDIA_EXTS : VIDEO_EXTS;
+  const { exts, label } = filterFor(mode);
+  const multiple = mode === "files" || mode === "documents";
   const env = childEnv(
     { DISPLAY: process.env.DISPLAY, WAYLAND_DISPLAY: process.env.WAYLAND_DISPLAY, XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR, DBUS_SESSION_BUS_ADDRESS: process.env.DBUS_SESSION_BUS_ADDRESS },
   );
   if (findExecutable("zenity")) {
     const args = ["--file-selection", `--title=${prompt}`];
     if (mode === "folder") args.push("--directory");
-    else args.push(`--file-filter=${mode === "files" ? "Media" : "Video"} | ${exts.map((e) => `*.${e}`).join(" ")}`, "--file-filter=All files | *");
-    if (mode === "files") args.push("--multiple", "--separator=\n");
+    else args.push(`--file-filter=${label} | ${exts.map((e) => `*.${e}`).join(" ")}`, "--file-filter=All files | *");
+    if (multiple) args.push("--multiple", "--separator=\n");
     const { stdout } = await execTool("zenity", args, { timeout: PICK_TIMEOUT_MS, env });
     return stdout;
   }
@@ -100,8 +111,8 @@ async function pickLinux(mode: PickMode, prompt: string): Promise<string> {
     const args = ["--title", prompt];
     if (mode === "folder") args.push("--getexistingdirectory", os.homedir());
     else {
-      args.push("--getopenfilename", os.homedir(), `${exts.map((e) => `*.${e}`).join(" ")}|Media`);
-      if (mode === "files") args.push("--multiple", "--separate-output");
+      args.push("--getopenfilename", os.homedir(), `${exts.map((e) => `*.${e}`).join(" ")}|${label}`);
+      if (multiple) args.push("--multiple", "--separate-output");
     }
     const { stdout } = await execTool("kdialog", args, { timeout: PICK_TIMEOUT_MS, env });
     return stdout;
@@ -142,7 +153,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true });
     }
 
-    const mode: PickMode = body.mode === "files" || body.mode === "folder" ? body.mode : "file";
+    const mode: PickMode = body.mode === "files" || body.mode === "folder" || body.mode === "documents" ? body.mode : "file";
     const prompt = (
       body.promptText ||
       (mode === "folder" ? "Select a footage folder" : "Select video file(s)")

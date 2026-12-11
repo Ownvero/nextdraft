@@ -136,6 +136,17 @@ Your follower count and recent posts should appear on the Dashboard.
 
 ---
 
+## Showing files to Director
+
+In a project's chat, click **+ File**, drag files in, or paste a screenshot. Director can read images (PNG, JPG, WebP), PDFs, Word files (.docx), and TXT, MD or CSV files, up to 25 MB each.
+
+- **Files are sent to the AI you chose**, so think before attaching private contracts.
+- **Images** only work with the Claude, ChatGPT or Antigravity sign-ins, not with API keys or local models.
+- **Scanned PDFs** have no text to read. Attach screenshots of the pages instead.
+- To **use an image in a video edit**, attach it with **+ Video** instead.
+
+---
+
 ## Part 4: Keep Nextdraft up to date
 
 1. In Nextdraft, go to **Models → Software Updates** and click **Install Update** if there is one.

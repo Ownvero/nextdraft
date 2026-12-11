@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { runAgentTurn } from "@/lib/agents";
+import {
+  AttachmentError,
+  canSeeImages,
+  deleteProjectAttachments,
+  imagePath,
+  resolveAttachments,
+} from "@/lib/attachments";
+import { FILES_ONLY_PROMPT } from "@/lib/attachment-types";
 import { routeProjectChat } from "@/lib/chat-routing";
 import { redactVideoJob } from "@/lib/redact";
 import { resolveSafeFile, UnsafePathError } from "@/lib/safe-paths";
@@ -32,9 +40,12 @@ export async function POST(req: NextRequest) {
         footagePaths?: string[];
         referencePath?: string;
         referenceUrl?: string;
+        files?: unknown;
       };
     };
-    const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+    const files = resolveAttachments(body.cardId, body.attachments?.files);
+    const prompt = (typeof body.prompt === "string" && body.prompt.trim()) ||
+      (files.length ? FILES_ONLY_PROMPT : "");
     if (!prompt) {
       return NextResponse.json({ error: "Prompt is required" }, { status: 400 });
     }
@@ -58,7 +69,22 @@ export async function POST(req: NextRequest) {
       hasProjectVideo: Boolean(projectJob),
       hasFootage: Boolean(body.attachments?.footagePaths?.length),
       hasReference: Boolean(body.attachments?.referencePath || body.attachments?.referenceUrl),
+      hasFiles: files.length > 0,
     });
+
+    if (files.length && intent.action !== "chat") {
+      if (intent.action !== "create" || files.some((f) => f.kind === "document")) {
+        throw new AttachmentError(
+          "Cutter can't read attached files yet. Send them to Director on their own first, then attach the footage with your edit notes."
+        );
+      }
+    }
+    if (intent.action === "chat" && files.some((f) => f.kind === "image") &&
+        !canSeeImages(db.settings.roleModels[intent.role].provider)) {
+      throw new AttachmentError(
+        "The AI engine chosen for this agent can't look at images in Nextdraft. In Models, switch it to Claude, ChatGPT or Antigravity (the signed-in apps, not an API key), or remove the image."
+      );
+    }
 
     if (intent.action === "retry" && projectJob) {
       const result = await retryAutonomousVideoJob(projectJob.id, body.cardId);
@@ -81,7 +107,9 @@ export async function POST(req: NextRequest) {
     if (intent.action === "create") {
       const jobRes = await startAutonomousVideoJob({
         prompt,
-        footagePaths: body.attachments?.footagePaths,
+        footagePaths: files.length && body.cardId
+          ? [...(body.attachments?.footagePaths ?? []), ...files.map((f) => imagePath(body.cardId!, f.id)!)]
+          : body.attachments?.footagePaths,
         referencePath: body.attachments?.referencePath,
         referenceUrl: resolvedRefUrl,
         cardId: body.cardId,
@@ -95,12 +123,12 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const result = await runAgentTurn(prompt, intent.role, body.cardId);
+    const result = await runAgentTurn(prompt, intent.role, body.cardId, files);
     return NextResponse.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Agent run failed";
     const status = err instanceof VideoJobBusyError ? 409
-      : err instanceof UnsafePathError ? err.status : 500;
+      : err instanceof UnsafePathError || err instanceof AttachmentError ? err.status : 500;
     return NextResponse.json({ error: scrubCurrentSecrets(message) }, { status });
   }
 }
@@ -115,5 +143,6 @@ export async function DELETE(req: NextRequest) {
     db.messages = db.messages.slice(0, 1);
   }
   writeDb(db);
+  if (cardId) deleteProjectAttachments(cardId);
   return NextResponse.json({ ok: true });
 }

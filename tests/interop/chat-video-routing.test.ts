@@ -77,7 +77,7 @@ describe("Director chat video review", () => {
     const prompt = "Did you include the brand deal notification in the video?";
     const response = await chat(prompt);
     expect(await response.json()).toEqual({ routedTo: "chief" });
-    expect(mocks.runAgentTurn).toHaveBeenCalledExactlyOnceWith(prompt, "chief", "tutorial");
+    expect(mocks.runAgentTurn).toHaveBeenCalledExactlyOnceWith(prompt, "chief", "tutorial", []);
     expect(mocks.reviseAutonomousVideoJob).not.toHaveBeenCalled();
   });
 
@@ -85,7 +85,7 @@ describe("Director chat video review", () => {
     const prompt = "Draft a sponsorship pitch for Sony.";
     const response = await chat(prompt);
     expect(await response.json()).toEqual({ routedTo: "outreach" });
-    expect(mocks.runAgentTurn).toHaveBeenCalledExactlyOnceWith(prompt, "outreach", "tutorial");
+    expect(mocks.runAgentTurn).toHaveBeenCalledExactlyOnceWith(prompt, "outreach", "tutorial", []);
     expect(mocks.reviseAutonomousVideoJob).not.toHaveBeenCalled();
   });
 

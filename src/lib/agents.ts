@@ -10,6 +10,8 @@ import {
 } from "./store";
 import { fetchFreshYouTubeResearch } from "./youtube-research";
 import { fetchLiveYouTubeData } from "./youtube";
+import type { ChatFile } from "./attachment-types";
+import { filesForTurn } from "./attachments";
 import { fetchLiveInstagramData } from "./instagram";
 import { fetchLiveTikTokData } from "./tiktok";
 import {
@@ -197,7 +199,8 @@ export function getActiveChats(): Record<string, ActiveChatTurn> {
 export async function runAgentTurn(
   userPrompt: string,
   routedTo: AgentRole,
-  activeCardId?: string
+  activeCardId?: string,
+  files: ChatFile[] = []
 ): Promise<{
   userMessage: ChatMessage;
   replyMessage: ChatMessage;
@@ -213,6 +216,7 @@ export async function runAgentTurn(
     cardId: activeCardId,
     sender: "user",
     content: userPrompt,
+    ...(files.length ? { attachments: { files } } : {}),
     createdAt: now,
   };
   db.messages.push(userMessage);
@@ -253,7 +257,8 @@ export async function runAgentTurn(
             .map((m) => {
               const who = m.sender === "user" ? creatorName : m.sender.toUpperCase();
               const body = m.content.replace(/\s+/g, " ").trim().slice(0, 700);
-              return `[${who}]: ${body}`;
+              const names = (m.attachments?.files ?? []).map((f) => f.name).join(", ");
+              return `[${who}]: ${body}${names ? ` (attached: ${names})` : ""}`;
             })
             .join("\n")
         : "";
@@ -315,8 +320,18 @@ export async function runAgentTurn(
       liveDataContext = await fetchFreshYouTubeResearch(userPrompt);
     }
 
+    const turnFiles = activeCardId
+      ? filesForTurn({
+          cardId: activeCardId,
+          prompt: userPrompt,
+          attached: files,
+          history: freshDb.messages.filter((m) => m.cardId === activeCardId && m.id !== userMessage.id),
+          provider: freshDb.settings.roleModels[routedTo].provider,
+        })
+      : { context: "", imagePaths: [] as string[], documents: undefined };
+
     // If the user pasted a YouTube / IG / TikTok URL directly in chat, auto-inspect it visually + audibly + transcript!
-    const imagePaths: string[] = [];
+    const imagePaths: string[] = [...turnFiles.imagePaths];
     let inspectedVideoContext = "";
     const pastedUrls = extractVideoUrlsFromText(userPrompt);
     const firstResearchUrl = /\b(visually|visual|frame by frame|shot by shot)\b/i.test(userPrompt)
@@ -336,7 +351,7 @@ export async function runAgentTurn(
       projectHistory.filter((m) => m.sender === "user").map((m) => m.content)
     );
 
-    const systemPrompt = `Current Date: ${todayStr}\n\n${persona}${brainContext}${projectContext}${studioPipelineContext}${historyContext}${liveDataContext}${inspectedVideoContext}${socialContext}`;
+    const systemPrompt = `Current Date: ${todayStr}\n\n${persona}${brainContext}${projectContext}${studioPipelineContext}${historyContext}${liveDataContext}${inspectedVideoContext}${socialContext}${turnFiles.context}`;
 
     let llmResult;
     try {
@@ -345,6 +360,8 @@ export async function runAgentTurn(
         systemPrompt,
         userPrompt,
         imagePaths: imagePaths.length > 0 ? imagePaths : undefined,
+        documents: turnFiles.documents,
+        hasAttachedFiles: Boolean(turnFiles.documents || turnFiles.imagePaths.length),
       });
     } catch (err) {
       const errDb = readDb();

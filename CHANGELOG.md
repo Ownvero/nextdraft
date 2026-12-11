@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Attach images, PDF, Word (.docx), TXT, Markdown and CSV files in project chat for Director and the other agents to read: use **+ File**, drag and drop, or paste a screenshot. Images need a signed-in Claude, ChatGPT or Antigravity CLI.
 - Fixed edited agents and skills blocking **Install Update**. Your versions are now saved in `data/custom/`, so updates leave them alone.
 - Fixed YouTube (and other plugins) silently disconnecting: saving an older copy of the settings, for example from **Models**, no longer overwrites connections made since.
 - Fixed YouTube stats disappearing at random when YouTube serves its alternate channel header.
