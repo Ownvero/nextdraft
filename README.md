@@ -51,7 +51,7 @@
 
 ## Quick Start
 
-Use the versioned source archive for a reproducible installation. The browser studio and native wrapper are built from the same checkout.
+Install with Git, as below, so **Models → Software Updates** can update your copy. ZIP and release archives can't update in the app.
 
 Use **Node.js 24 LTS** with its bundled npm. The locked dependencies support Node 22.12 or later within the 22 series, Node 24 and Node 26 or later. The Mac app targets macOS 13 or later on Apple silicon or Intel. On macOS 13.0–13.4, use Node 22 because official Node 24 binaries require macOS 13.5 or later.
 
@@ -75,9 +75,9 @@ cd nextdraft
 npm run app
 ```
 
-(Or download the source ZIP, unzip it and double-click `setup.cmd`.) Setup adds a **Nextdraft** shortcut to your Desktop and Start menu.
+Setup adds a **Nextdraft** shortcut to your Desktop and Start menu.
 
-`npm run app` starts the studio and opens it in your browser, already signed in. Keep its window open while you work; closing it stops the studio. You can also unpack a versioned source archive from [Releases](https://github.com/Ownvero/nextdraft/releases), check its SHA-256 against the published checksums, then run setup in its directory. For a local production build, run `npm run build` followed by `npm start`.
+`npm run app` starts the studio and opens it in your browser, already signed in. Keep its window open while you work; closing it stops the studio. For a pinned version without in-app updates, you can instead unpack a versioned source archive from [Releases](https://github.com/Ownvero/nextdraft/releases), check its SHA-256 against the published checksums, then run setup in its directory. For a local production build, run `npm run build` followed by `npm start`.
 
 If you use `npm run dev` or `npm start` instead, open the private **sign-in link** they print. The browser receives a local session cookie and then removes the token from the address bar. Run `npm run signin` to print the link again. Nextdraft.app and `npm run app` sign in automatically. The Studio Setup Guide walks you through your profile, AI engine, Brand Brain and channels.
 
@@ -158,7 +158,8 @@ Git installations check the Ownvero `main` branch for updates. Stop active edits
 
 - **In the app:** **Models → Software Updates → Install Update** shows the incoming changes with a link to the full diff. The updater applies the exact reviewed commit when it is a fast-forward and installs changed dependencies from the lockfile with lifecycle scripts disabled.
 - **In a terminal:** `./update.sh` shows the same summary and asks before applying.
-- **From an archive:** Verify and unpack the new archive in a separate directory. Quit Nextdraft and copy your `data/db.json`, `data/brain/`, `data/media/`, `data/video-jobs/` and local `.env.local` if present. Merge any edited personas and skills into the new copy. Keep referenced source footage at its existing path. Run setup, then launch the new copy and verify your projects before removing the old directory.
+- **Installed from a ZIP?** [Switch to a Git installation in place](docs/GETTING_STARTED.md#did-you-install-from-a-zip) to get in-app updates and keep your data.
+- **From a newer archive:** Verify and unpack the new archive in a separate directory. Quit Nextdraft and copy your `data/db.json`, `data/brain/`, `data/media/`, `data/video-jobs/` and local `.env.local` if present. Merge any edited personas and skills into the new copy. Keep referenced source footage at its existing path. Run setup, then launch the new copy and verify your projects before removing the old directory.
 
 The updater checks for tracked edits and refuses to overwrite ignored files. A dependency installation failure attempts to restore the prior commit and reinstall its dependencies. Follow the error message if either recovery step fails. Restart the studio after an update.
 

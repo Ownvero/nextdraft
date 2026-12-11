@@ -8,20 +8,14 @@ You'll copy and paste a few short commands. You don't need to understand them; j
 
 ## Part 1: Install Nextdraft
 
-### Step 1: Install Node.js (one time)
+### Step 1: Install Node.js and Git (one time)
 
-1. Go to **https://nodejs.org**.
-2. Download the version marked **LTS** and run the installer, clicking **Next/Continue** through the steps.
+1. Go to **https://nodejs.org**, download the version marked **LTS** and run the installer, clicking **Next/Continue** through the steps.
+2. **Windows only:** do the same with Git from **https://git-scm.com/download/win**. The default options are fine. (On a Mac, Step 2 offers to install it for you.)
 
-### Step 2: Download Nextdraft
+### Step 2: Download and set up Nextdraft
 
-1. Go to **https://github.com/Ownvero/nextdraft**.
-2. Click the green **Code** button, then **Download ZIP**.
-3. Unzip it **into your Documents folder**. You'll get a folder called `nextdraft-main`.
-
-> **Windows:** keep it in Documents (inside your user folder), not straight on `C:\`. Your saved logins are only private to you inside your user folder.
-
-### Step 3: Run setup
+Git keeps your copy linked to GitHub, so you can update from inside the app. Don't use GitHub's **Download ZIP** button: in-app updates don't work with it.
 
 **On Mac**
 
@@ -29,18 +23,26 @@ You'll copy and paste a few short commands. You don't need to understand them; j
 2. Paste this and press Enter:
 
    ```
-   cd ~/Documents/nextdraft-main && bash setup.sh
+   cd ~ && git clone https://github.com/Ownvero/nextdraft.git && cd nextdraft && bash setup.sh
    ```
 
-3. Wait until it says **Setup complete**. If a box pops up asking to install "command line developer tools", click **Install**, let it finish, then run the command above again. That's what builds the Nextdraft app.
+3. If a box pops up asking to install "command line developer tools", click **Install**, let it finish, then paste the same command again.
+4. Wait until it says **Setup complete**.
 
 **On Windows**
 
-1. Open your `Documents\nextdraft-main` folder.
-2. Double-click **setup.cmd**. If Windows shows a security warning about a downloaded file, click **Run** (or **More info → Run anyway**).
-3. Wait until it says **Setup complete**, then press any key to close the window.
+1. Open **Command Prompt** (Start menu → type *cmd*, press Enter). If it was already open when you installed Node.js or Git, close it and open a new one.
+2. Paste this and press Enter:
 
-### Step 4: Open Nextdraft
+   ```
+   cd /d "%USERPROFILE%" && git clone https://github.com/Ownvero/nextdraft.git && cd nextdraft && setup.cmd
+   ```
+
+3. Wait until it says **Setup complete**, then press any key.
+
+Nextdraft is now in a folder called `nextdraft` inside your user folder. Keep it there: the app runs from it, and it holds your projects.
+
+### Step 3: Open Nextdraft
 
 - **Mac:** open **Nextdraft** from your Applications folder (or press `Cmd + Space` and type *Nextdraft*).
 - **Windows:** double-click the **Nextdraft** shortcut on your Desktop. A black window opens first, then the studio opens in your browser. **Leave the black window open while you use Nextdraft.** Closing it closes the studio.
@@ -134,12 +136,47 @@ Your follower count and recent posts should appear on the Dashboard.
 
 ---
 
+## Part 4: Keep Nextdraft up to date
+
+1. In Nextdraft, go to **Models → Software Updates** and click **Install Update** if there is one.
+2. Quit Nextdraft and open it again.
+
+Updates change the app, not your projects or connections.
+
+### Did you install from a ZIP?
+
+Then **Software Updates** says automatic updates are unavailable. You can switch once, in the same folder, and keep your projects and connections:
+
+1. **Quit Nextdraft** (on Windows, close its black window too).
+2. Windows only: install Git (Part 1, Step 1).
+3. Paste the command for your computer. It expects the folder to be `nextdraft-main` in your Documents; if yours is somewhere else, change that part.
+
+   **Mac** (Terminal):
+
+   ```
+   cd ~/Documents/nextdraft-main && cp -Rp data ../nextdraft-data-backup && git init -q && git fetch https://github.com/Ownvero/nextdraft.git main && git reset --hard FETCH_HEAD && bash setup.sh
+   ```
+
+   **Windows** (Command Prompt):
+
+   ```
+   cd /d "%USERPROFILE%\Documents\nextdraft-main" && xcopy data ..\nextdraft-data-backup /E /I /H /Q /Y && git init -q && git fetch https://github.com/Ownvero/nextdraft.git main && git reset --hard FETCH_HEAD && setup.cmd
+   ```
+
+4. Open Nextdraft and check your projects are there.
+
+This first copies your data to a folder called `nextdraft-data-backup` next to it. That copy contains your saved logins, so keep it private and delete it once you're happy. Agent and skill files go back to the standard versions; if you had edited them, your versions are in the backup under `personas` and `skills`.
+
+---
+
 ## If something isn't working
 
 | Problem | Fix |
 |---|---|
 | "node is not recognized" / "command not found: node" | Node.js isn't installed, or you need to close and reopen the window after installing it. |
-| Setup stops with an npm error | Check your internet connection and run setup again. |
+| "git is not recognized" | Git isn't installed (Windows: Part 1, Step 1), or you need to close and reopen the window after installing it. |
+| "destination path 'nextdraft' already exists" | It's already downloaded. Run setup on its own: Mac `cd ~/nextdraft && bash setup.sh`, Windows `cd /d "%USERPROFILE%\nextdraft" && setup.cmd`. |
+| Setup stops with an npm error | Check your internet connection, then run setup on its own (commands in the row above). |
 | Windows: "running scripts is disabled on this system" | Use **Command Prompt** (cmd) instead of PowerShell for `npm` commands. |
 | The setup guide says no AI engine is found | Make sure you finished signing in (Part 2), then close and reopen Nextdraft. |
 | "Port 3000 is used by another program" | Another copy of Nextdraft (or another app) is running. Close it and try again. |
