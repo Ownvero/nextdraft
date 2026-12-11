@@ -81,7 +81,7 @@ npm run app
 
 If you use `npm run dev` or `npm start` instead, open the private **sign-in link** they print. The browser receives a local session cookie and then removes the token from the address bar. Run `npm run signin` to print the link again. Nextdraft.app and `npm run app` sign in automatically. The Studio Setup Guide walks you through your profile, AI engine, Brand Brain and channels.
 
-For API setup (Instagram, TikTok, X, Gmail and Telegram), see [docs/CONNECT_SOCIALS.md](docs/CONNECT_SOCIALS.md).
+**New to this? Follow the plain-language [Getting Started guide](docs/GETTING_STARTED.md)** (Mac and Windows, step by step). For API setup details (Instagram, TikTok, X, Gmail and Telegram), see [docs/CONNECT_SOCIALS.md](docs/CONNECT_SOCIALS.md).
 
 ## Supported AI Engines
 
