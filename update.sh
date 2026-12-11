@@ -16,7 +16,7 @@ fi
 trap 'rmdir "$LOCK"' EXIT
 
 echo "Checking Nextdraft updates from Ownvero/nextdraft..."
-echo "(Your data/db.json, data/brain/*.md and videos are git-ignored and untouched.)"
+echo "(Your data/db.json, data/brain/*.md, data/custom/ and videos are git-ignored and untouched.)"
 
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
   echo "You have local edits to tracked files. Commit or stash them first." >&2

@@ -39,6 +39,9 @@ const BRAIN_DIR = path.join(DATA_DIR, "brain");
 const BRAIN_TEMPLATES_DIR = path.join(DATA_DIR, "brain-templates");
 const PERSONAS_DIR = path.join(DATA_DIR, "personas");
 const SKILLS_DIR = path.join(DATA_DIR, "skills");
+// The user's edited agents and skills. The shipped files above are tracked by
+// git, and the updater refuses to run over local edits, so they stay untouched.
+const CUSTOM_DIR = path.join(DATA_DIR, "custom");
 
 const DEFAULT_SETTINGS: SettingsConfig = {
   onboardingCompleted: false,
@@ -385,63 +388,73 @@ export function writeBrainFile(filename: string, content: string): void {
   fs.writeFileSync(path.join(BRAIN_DIR, safeName), content, "utf-8");
 }
 
-export function readPersona(role: AgentRole): string {
-  ensureDirs();
-  const filePath = path.join(PERSONAS_DIR, `${role}.md`);
-  if (!fs.existsSync(filePath)) return `You are the ${role} agent.`;
-  return fs.readFileSync(filePath, "utf-8");
+function listMarkdown(dir: string): string[] {
+  return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => f.endsWith(".md")) : [];
 }
 
-export function readPersonaFiles(): BrainFile[] {
+/** The user's version of a shipped file if they edited it, else the shipped one. */
+function readEditable(dir: string, filename: string): string | null {
+  for (const file of [path.join(CUSTOM_DIR, path.basename(dir), filename), path.join(dir, filename)]) {
+    if (fs.existsSync(file)) return fs.readFileSync(file, "utf-8");
+  }
+  return null;
+}
+
+function readEditableFiles(dir: string): BrainFile[] {
   ensureDirs();
-  const files = fs
-    .readdirSync(PERSONAS_DIR)
-    .filter((f) => f.endsWith(".md"))
-    .sort();
-  return files.map((filename) => ({
+  const names = new Set([...listMarkdown(dir), ...listMarkdown(path.join(CUSTOM_DIR, path.basename(dir)))]);
+  return [...names].sort().map((filename) => ({
     name: filename.replace(/\.md$/, ""),
     filename,
-    content: fs.readFileSync(path.join(PERSONAS_DIR, filename), "utf-8"),
+    content: readEditable(dir, filename) ?? "",
   }));
 }
 
-export function writePersonaFile(filename: string, content: string): void {
+function writeEditable(dir: string, filename: string, content: string): void {
   ensureDirs();
+  const customDir = path.join(CUSTOM_DIR, path.basename(dir));
+  const custom = path.join(customDir, filename);
+  const shipped = path.join(dir, filename);
+  const normalize = (text: string) => text.replace(/\r\n/g, "\n");
+  if (fs.existsSync(shipped) && normalize(fs.readFileSync(shipped, "utf-8")) === normalize(content)) {
+    // Back to the original: follow future updates to this file again.
+    fs.rmSync(custom, { force: true });
+    return;
+  }
+  fs.mkdirSync(customDir, { recursive: true });
+  fs.writeFileSync(custom, content, "utf-8");
+}
+
+export function readPersona(role: AgentRole): string {
+  return readEditable(PERSONAS_DIR, `${role}.md`) ?? `You are the ${role} agent.`;
+}
+
+export function readPersonaFiles(): BrainFile[] {
+  return readEditableFiles(PERSONAS_DIR);
+}
+
+export function writePersonaFile(filename: string, content: string): void {
   const safeName = path.basename(filename);
   if (!safeName.endsWith(".md")) {
     throw new Error("Persona files must end in .md");
   }
-  fs.writeFileSync(path.join(PERSONAS_DIR, safeName), content, "utf-8");
+  writeEditable(PERSONAS_DIR, safeName, content);
 }
 
 export function readSkillFiles(): BrainFile[] {
-  ensureDirs();
-  const files = fs
-    .readdirSync(SKILLS_DIR)
-    .filter((f) => f.endsWith(".md"))
-    .sort();
-  return files.map((filename) => ({
-    name: filename.replace(/\.md$/, ""),
-    filename,
-    content: fs.readFileSync(path.join(SKILLS_DIR, filename), "utf-8"),
-  }));
+  return readEditableFiles(SKILLS_DIR);
 }
 
 export function readSkill(name: string): string {
-  ensureDirs();
-  const safeName = path.basename(name.endsWith(".md") ? name : `${name}.md`);
-  const filePath = path.join(SKILLS_DIR, safeName);
-  if (!fs.existsSync(filePath)) return "";
-  return fs.readFileSync(filePath, "utf-8");
+  return readEditable(SKILLS_DIR, path.basename(name.endsWith(".md") ? name : `${name}.md`)) ?? "";
 }
 
 export function writeSkillFile(filename: string, content: string): void {
-  ensureDirs();
   const safeName = path.basename(filename);
   if (!safeName.endsWith(".md")) {
     throw new Error("Skill files must end in .md");
   }
-  fs.writeFileSync(path.join(SKILLS_DIR, safeName), content, "utf-8");
+  writeEditable(SKILLS_DIR, safeName, content);
 }
 
 export function getTodaySpendUsd(costLogs: CostLog[]): number {

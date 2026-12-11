@@ -141,31 +141,36 @@ Your follower count and recent posts should appear on the Dashboard.
 1. In Nextdraft, go to **Models → Software Updates** and click **Install Update** if there is one.
 2. Quit Nextdraft and open it again.
 
-Updates change the app, not your projects or connections.
+Updates change the app, not your projects, connections, or agent and skill edits.
 
-### Did you install from a ZIP?
+### If Software Updates won't install
 
-Then **Software Updates** says automatic updates are unavailable. You can switch once, in the same folder, and keep your projects and connections:
+This one-time fix is for you if **Software Updates** says either of these:
+
+- **Automatic updates are unavailable:** you installed from a ZIP.
+- **You have local edits:** you edited an agent or skill in an older version.
+
+It works in your existing folder and keeps your projects, connections, and agent and skill edits. (If you've changed Nextdraft's code yourself, don't use it: it replaces code changes.)
 
 1. **Quit Nextdraft** (on Windows, close its black window too).
-2. Windows only: install Git (Part 1, Step 1).
-3. Paste the command for your computer. It expects the folder to be `nextdraft-main` in your Documents; if yours is somewhere else, change that part.
+2. Windows only: make sure Git is installed (Part 1, Step 1).
+3. Paste the command for your computer. It expects Nextdraft in `nextdraft-main` in your Documents, where the ZIP goes. **If you installed with Git**, change the first part to `cd ~/nextdraft` (Mac) or `cd /d "%USERPROFILE%\nextdraft"` (Windows).
 
    **Mac** (Terminal):
 
    ```
-   cd ~/Documents/nextdraft-main && cp -Rp data ../nextdraft-data-backup && git init -q && git fetch https://github.com/Ownvero/nextdraft.git main && git reset --hard FETCH_HEAD && bash setup.sh
+   cd ~/Documents/nextdraft-main && cp -Rp data ../nextdraft-data-backup && git init -q && git fetch https://github.com/Ownvero/nextdraft.git main && git checkout FETCH_HEAD -- scripts/keep-edits.mjs && node scripts/keep-edits.mjs && git reset --hard FETCH_HEAD && bash setup.sh
    ```
 
    **Windows** (Command Prompt):
 
    ```
-   cd /d "%USERPROFILE%\Documents\nextdraft-main" && xcopy data ..\nextdraft-data-backup /E /I /H /Q /Y && git init -q && git fetch https://github.com/Ownvero/nextdraft.git main && git reset --hard FETCH_HEAD && setup.cmd
+   cd /d "%USERPROFILE%\Documents\nextdraft-main" && xcopy data ..\nextdraft-data-backup /E /I /H /Q /Y && git init -q && git fetch https://github.com/Ownvero/nextdraft.git main && git checkout FETCH_HEAD -- scripts/keep-edits.mjs && node scripts/keep-edits.mjs && git reset --hard FETCH_HEAD && setup.cmd
    ```
 
 4. Open Nextdraft and check your projects are there.
 
-This first copies your data to a folder called `nextdraft-data-backup` next to it. That copy contains your saved logins, so keep it private and delete it once you're happy. Agent and skill files go back to the standard versions; if you had edited them, your versions are in the backup under `personas` and `skills`.
+This first copies your data to a folder called `nextdraft-data-backup` next to Nextdraft's. That copy contains your saved logins, so keep it private and delete it once you're happy.
 
 ---
 

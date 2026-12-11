@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fixed edited agents and skills blocking **Install Update**. Your versions are now saved in `data/custom/`, so updates leave them alone.
 - Fixed YouTube (and other plugins) silently disconnecting: saving an older copy of the settings, for example from **Models**, no longer overwrites connections made since.
 - Fixed YouTube stats disappearing at random when YouTube serves its alternate channel header.
 - Director and the other agents can now see your connected YouTube channel and its latest uploads, and a reconnected account is picked up in the same chat.

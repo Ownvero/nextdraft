@@ -31,7 +31,7 @@
 
 ## What's Inside
 
-**Six agents you can rename and re-prompt** (`data/personas/*.md`, editable in the app):
+**Six agents you can rename and re-prompt** (editable in the app; your versions are saved in `data/custom/`):
 
 | Agent | What it does |
 | --- | --- |
@@ -158,8 +158,8 @@ Git installations check the Ownvero `main` branch for updates. Stop active edits
 
 - **In the app:** **Models → Software Updates → Install Update** shows the incoming changes with a link to the full diff. The updater applies the exact reviewed commit when it is a fast-forward and installs changed dependencies from the lockfile with lifecycle scripts disabled.
 - **In a terminal:** `./update.sh` shows the same summary and asks before applying.
-- **Installed from a ZIP?** [Switch to a Git installation in place](docs/GETTING_STARTED.md#did-you-install-from-a-zip) to get in-app updates and keep your data.
-- **From a newer archive:** Verify and unpack the new archive in a separate directory. Quit Nextdraft and copy your `data/db.json`, `data/brain/`, `data/media/`, `data/video-jobs/` and local `.env.local` if present. Merge any edited personas and skills into the new copy. Keep referenced source footage at its existing path. Run setup, then launch the new copy and verify your projects before removing the old directory.
+- **Installed from a ZIP, or blocked by "local edits" after editing an agent or skill?** [Run the one-time fix](docs/GETTING_STARTED.md#if-software-updates-wont-install) to get in-app updates and keep your data and edits.
+- **From a newer archive:** Verify and unpack the new archive in a separate directory. Quit Nextdraft and copy your `data/db.json`, `data/brain/`, `data/custom/`, `data/media/`, `data/video-jobs/` and local `.env.local` if present. If you edited files in `data/personas/` or `data/skills/`, copy those into `data/custom/personas/` or `data/custom/skills/`. Keep referenced source footage at its existing path. Run setup, then launch the new copy and verify your projects before removing the old directory.
 
 The updater checks for tracked edits and refuses to overwrite ignored files. A dependency installation failure attempts to restore the prior commit and reinstall its dependencies. Follow the error message if either recovery step fails. Restart the studio after an update.
 

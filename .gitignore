@@ -7,6 +7,7 @@ out/
 data/db.json
 data/db.json.tmp
 data/brain/*.md
+data/custom/
 data/media/
 data/video-jobs/
 scripts/render-captions
