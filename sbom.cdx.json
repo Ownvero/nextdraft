@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:aa9a952b-de7d-45ab-afc9-8f793dddb3bd",
+  "serialNumber": "urn:uuid:e36fb515-d6cf-4aee-aa79-fe8d458ba415",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-10T22:40:01.940Z",
+    "timestamp": "2026-12-13T09:45:07.907Z",
     "lifecycles": [
       {
         "phase": "pre-build"
@@ -15,16 +15,16 @@
       {
         "vendor": "npm",
         "name": "cli",
-        "version": "11.19.1"
+        "version": "11.19.0"
       }
     ],
     "component": {
-      "bom-ref": "nextdraft@1.0.0",
+      "bom-ref": "nextdraft@1.1.0",
       "type": "library",
-      "name": "nextdraft",
-      "version": "1.0.0",
+      "name": "Nextdraft",
+      "version": "1.1.0",
       "scope": "required",
-      "purl": "pkg:npm/nextdraft@1.0.0",
+      "purl": "pkg:npm/nextdraft@1.1.0",
       "properties": [
         {
           "name": "cdx:npm:package:private",
@@ -1577,7 +1577,7 @@
   ],
   "dependencies": [
     {
-      "ref": "nextdraft@1.0.0",
+      "ref": "nextdraft@1.1.0",
       "dependsOn": [
         "@astryxdesign/core@0.7.21",
         "lucide-react@0.475.0",

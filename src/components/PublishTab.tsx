@@ -1,5 +1,6 @@
 "use client";
 
+import DirectPublish from "./DirectPublish";
 import React, { useEffect, useState } from "react";
 import {
   Calendar,
@@ -32,7 +33,7 @@ interface PublishStatus {
   direct?: {
     tiktok: boolean;
     instagram: boolean;
-    youtube: boolean;
+
   };
 }
 
@@ -65,6 +66,8 @@ export default function PublishTab({
   });
   const [publishStatus, setPublishStatus] = useState<PublishStatus>({});
   const [customVideoPath, setCustomVideoPath] = useState("");
+  const [directBusy, setDirectBusy] = useState(false);
+  const [pathDraft, setPathDraft] = useState("");
   const [pickingVideo, setPickingVideo] = useState(false);
   const [submittingMode, setSubmittingMode] = useState<
     null | "local" | "tiktok-draft" | "instagram"
@@ -94,8 +97,22 @@ export default function PublishTab({
     card?.renderedVideoPath ||
     card?.footagePath ||
     "";
-  const videoStreamUrl = videoPath
-    ? `/api/media/stream?path=${encodeURIComponent(videoPath)}`
+  const [selection, setSelection] = useState<{path: string; stamp?: string; bytes?: number; error?: string}>();
+  const [reviewNumber, setReviewNumber] = useState(0);
+  const review = selection?.path === videoPath ? selection : undefined;
+  useEffect(() => {
+    setSelection(undefined);
+    if (!/\.mp4$/i.test(videoPath)) return;
+    let current = true;
+    fetch("/api/publishing/preview", {
+      method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({videoPath}),
+    }).then(r => r.json()).then(result => {
+      if (current) setSelection({...result, path:videoPath});
+    }).catch(() => { if (current) setSelection({path:videoPath, error:"Could not check video."}); });
+    return () => {current = false;};
+  }, [videoPath, reviewNumber]);
+  const videoStreamUrl = videoPath && (!/\.mp4$/i.test(videoPath) || review?.stamp)
+    ? `/api/media/stream?path=${encodeURIComponent(videoPath)}` + (review?.stamp ? "&review=" + review.stamp : "")
     : null;
 
   useEffect(() => {
@@ -104,6 +121,7 @@ export default function PublishTab({
       setCaption(card.publishCaption || card.hook || "");
       setPlatforms(card.platforms);
       setCustomVideoPath("");
+      setPathDraft("");
       if (card.scheduledFor) {
         setScheduledFor(card.scheduledFor.slice(0, 16));
       }
@@ -145,6 +163,7 @@ export default function PublishTab({
       if (!res.ok) throw new Error(json.error || "Could not pick file");
       if (!json.canceled && json.filePath) {
         setCustomVideoPath(json.filePath);
+        setReviewNumber(i => i + 1);
         onToast(`Attached ${json.filePath.split("/").pop()}`);
       }
     } catch (err) {
@@ -240,6 +259,7 @@ export default function PublishTab({
             </h2>
             {card && (
               <select
+                disabled={directBusy || submittingMode !== null}
                 value={card.id}
                 onChange={(e) => setSelectedId(e.target.value)}
                 className="max-w-xs rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] px-3 py-1.5 text-xs font-medium text-primary outline-none focus:border-[var(--color-border-emphasized)]"
@@ -270,7 +290,7 @@ export default function PublishTab({
                     ) : (
                       <div className="flex h-60 flex-col items-center justify-center px-4 text-center text-xs text-secondary">
                         <Film className="mb-2 h-6 w-6 opacity-40" />
-                        <span>No video attached yet.</span>
+                        <span>{review?.error || (videoPath ? "Checking video…" : "No video attached yet.")}</span>
                       </div>
                     )}
                   </div>
@@ -281,7 +301,7 @@ export default function PublishTab({
                       size="sm"
                       icon={<Upload className="h-3.5 w-3.5" />}
                       onClick={handlePickLocalVideo}
-                      isDisabled={pickingVideo}
+                      isDisabled={pickingVideo || directBusy || submittingMode !== null}
                     />
                     {videoPath && onRevealInFinder && (
                       <Button
@@ -293,13 +313,26 @@ export default function PublishTab({
                       />
                     )}
                   </div>
+                  <details className="text-xs text-secondary">
+                    <summary className="cursor-pointer">Use a local video path</summary>
+                    <form className="mt-2 flex gap-1" onSubmit={event => {
+                      event.preventDefault();
+                      const file = pathDraft.trim().replace(/^"|"$/g, "");
+                      if (file) { setCustomVideoPath(file); setReviewNumber(i => i + 1); setError(null); }
+                    }}>
+                      <input aria-label="Full local video path" value={pathDraft} onChange={event => setPathDraft(event.target.value)}
+                        className="min-w-0 flex-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-background-muted)] p-2" placeholder="Full path to your MP4"/>
+                      <button className="px-2 text-primary" disabled={!pathDraft.trim() || pickingVideo || directBusy || submittingMode !== null}>Attach</button>
+                    </form>
+                  </details>
+                  {videoPath && <p className="break-all text-[11px] text-secondary">{videoPath.split(/[\\/]/).pop()}</p>}
                 </div>
 
                 {/* Fields Column */}
                 <div className="space-y-4 lg:col-span-7">
                   <div>
                     <label className="mb-1.5 block text-xs text-secondary">
-                      Target Channels
+                      Content plan channels
                     </label>
                     <div className="flex flex-wrap gap-2">
                       {(
@@ -410,7 +443,7 @@ export default function PublishTab({
                         size="sm"
                         icon={<Calendar className="h-3.5 w-3.5" />}
                         onClick={() => handlePublish("local")}
-                        isDisabled={submittingMode !== null}
+                        isDisabled={directBusy || submittingMode !== null}
                       />
                     </div>
                   </div>
@@ -433,7 +466,7 @@ export default function PublishTab({
                       type="button"
                       onClick={() => handlePublish("tiktok-draft")}
                       disabled={
-                        submittingMode !== null ||
+                        directBusy || submittingMode !== null ||
                         !publishStatus.direct?.tiktok ||
                         !videoPath
                       }
@@ -449,7 +482,7 @@ export default function PublishTab({
                       type="button"
                       onClick={() => handlePublish("instagram")}
                       disabled={
-                        submittingMode !== null ||
+                        directBusy || submittingMode !== null ||
                         !publishStatus.direct?.instagram ||
                         !videoPath
                       }
@@ -465,8 +498,11 @@ export default function PublishTab({
               </div>
             </>
           ) : (
-            <p className="text-xs text-secondary">No projects available.</p>
+            <p className="text-xs text-secondary">Create a project to attach a video. You can connect your accounts below.</p>
           )}
+          <DirectPublish key={card?.id || "setup"} card={card} videoPath={videoPath} title={title} caption={caption}
+            stamp={review?.stamp} bytes={review?.bytes}
+            busy={directBusy || pickingVideo || submittingMode !== null} setBusy={setDirectBusy} onRefresh={onRefresh} />
         </div>
 
         {/* Right: Scheduled Queue */}

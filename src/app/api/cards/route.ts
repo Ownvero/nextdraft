@@ -32,6 +32,7 @@ export async function PATCH(req: NextRequest) {
   // The render routes own these links. Keep any existing links when editing
   // a card, including if a client sends a full card back as its patch.
   const patch = { ...body };
+  delete patch.uploads;
   delete patch.renderedVideoPath;
   delete patch.srtPath;
   delete patch.premiereXmlPath;

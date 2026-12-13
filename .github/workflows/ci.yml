@@ -6,13 +6,22 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish a stable update after tests (e.g. v1.1.0). Leave blank to verify only."
+        required: false
+        type: string
+      release_notes:
+        description: "Optional short summary for the in-app update panel"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   verify:
@@ -80,3 +89,47 @@ jobs:
       - name: Audit dependencies
         if: runner.os == 'Linux'
         run: npm audit --audit-level=high
+
+  release:
+    name: Publish verified stable release
+    needs: verify
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.repository == 'Ownvero/nextdraft' &&
+      github.ref == 'refs/heads/main' && inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Validate, package and publish the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          SUMMARY: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[1-9][0-9]{0,6}\.(0|[1-9][0-9]{0,6})\.(0|[1-9][0-9]{0,6})$ ]]
+          [[ "$TAG" == "v$(jq -r .version package.json)" ]]
+          [[ "$TAG" == "v$(jq -r .version package-lock.json)" ]]
+          [[ "$GITHUB_SHA" == "$(gh api repos/Ownvero/nextdraft/commits/main --jq .sha)" ]]
+          current="$(gh api repos/Ownvero/nextdraft/releases/latest --jq .tag_name)"
+          # gh reuses existing tags, so never publish over one pointing at a different commit.
+          refs="$(gh api "repos/Ownvero/nextdraft/git/matching-refs/tags/$TAG")"
+          jq -e --arg tag "refs/tags/$TAG" 'all(.[]; .ref != $tag)' <<< "$refs" >/dev/null
+          [[ "$current" != "$TAG" && "$(printf '%s\n' "$current" "$TAG" | sort -V | tail -1)" == "$TAG" ]]
+          [[ "$(gh api "repos/Ownvero/nextdraft/compare/$current...$GITHUB_SHA" --jq .status)" == ahead ]]
+          # Only shipped templates, agents and skills may be tracked under data.
+          files="$(git ls-tree -r --name-only HEAD -- data .env .env.local)"
+          if grep -Ev '^data/(brain-templates|personas|skills)/[^/]+\.md$' <<< "$files"; then
+            echo "Private workspace files found in release." >&2
+            exit 1
+          fi
+          git archive --format=tar.gz --prefix="nextdraft-$TAG/" -o "nextdraft-$TAG.tar.gz" HEAD
+          cp scripts/install.mjs install.mjs
+          sha256sum install.mjs "nextdraft-$TAG.tar.gz" > SHA256SUMS
+          printf '%s\n\n%s\n' "$SUMMARY" 'For in-app updates, download install.mjs and run `node install.mjs` with Node 24 and Git installed.' > "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest --title "Nextdraft $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" --generate-notes install.mjs "nextdraft-$TAG.tar.gz" SHA256SUMS

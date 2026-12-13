@@ -35,24 +35,27 @@
 
 | Agent | What it does |
 | --- | --- |
-| **Director** | Head orchestrator. Routes work between agents and keeps full project continuity. |
+| **Director** | Head orchestrator. Routes production work between agents. Strategy mode lets you explore ideas without triggering an edit. |
 | **Scout** | Finds outlier videos and visually inspects references with `yt-dlp`, `ffmpeg` and `whisper-cli`. |
 | **Script** | Drafts hooks and talking-point scripts in your voice. Confirmed scripts save into project folders without overwriting older takes. |
 | **Cutter** | Autonomous video editor (Claude or ChatGPT via CLI, with HyperFrames, FFmpeg and Whisper) with rough-cut playback, a revision loop and 1-click export to Premiere Pro, DaVinci Resolve and Bang On Pro. |
 | **Outreach** | Watches Gmail for brand deals, drafts 3 tailored replies from your rate card, pings you with a desktop notification or Telegram, and keeps a persistent **Outreach Inbox**. |
-| **Publisher** | Full-screen **Publish** hub: video preview, content plan, **MP4 → TikTok Drafts**, **local MP4 → Instagram Reels** (via a temporary `cloudflared` tunnel). |
+| **Publisher** | Preview videos, save a local plan and upload an MP4 to [YouTube](docs/youtube-publishing.md), [X](docs/X_PUBLISHING.md), TikTok Drafts or Instagram Reels. Instagram uses a temporary `cloudflared` tunnel. |
 
 **Also included**
 
 - **First-run setup guide** for your studio profile, AI engine, Brand Brain and social handles.
 - **Files in chat.** Attach images, PDFs, Word and text files for your agents to read (**+ File**, drag and drop, or paste). They are stored in `data/attachments/`, sent to the AI provider you chose, and deleted with the project. Images need a signed-in CLI (Claude, ChatGPT or Antigravity).
+- **Shared memory.** Choose **Remember** under a message or review suggestions in **Brain & Skills**. Only saved notes feed future chats in other projects. [Strategy and memory guide](docs/STRATEGY.md).
 - **Viral Lab** for hook and angle research.
 - **Reviewable updates** from **Models → Software Updates** or `./update.sh` for Git installations.
 - **Runs on macOS (Apple silicon and Intel), Windows 10/11 and Linux.** A native `Nextdraft.app` on Mac; a Desktop and Start-menu shortcut on Windows; an applications-menu entry on Linux.
 
 ## Quick Start
 
-Install with Git, as below, so **Models → Software Updates** can update your copy. ZIP and release archives can't update in the app.
+**For creators on Windows, Linux or macOS** follow the [stable installer guide](docs/UPDATES.md). Once v1.1.0 is released, download `install.mjs` and `SHA256SUMS` from [Releases](https://github.com/Ownvero/nextdraft/releases/latest), verify the installer and run `node install.mjs`. It sets up a Git installation with in-app updates.
+
+**For developers** the commands below install the latest development branch. This may be ahead of the latest stable release. ZIP and source archives lack the Git history needed for in-app updates.
 
 Use **Node.js 24 LTS** with its bundled npm. The locked dependencies support Node 22.12 or later within the 22 series, Node 24 and Node 26 or later. The Mac app targets macOS 13 or later on Apple silicon or Intel. On macOS 13.0–13.4, use Node 22 because official Node 24 binaries require macOS 13.5 or later.
 
@@ -155,12 +158,14 @@ The wrapper points to the source directory used to build it. Rebuild it after mo
 
 ## Keeping Up to Date
 
-Git installations check the Ownvero `main` branch for updates. Stop active edits and keep a private backup of your workspace before upgrading.
+From v1.1.0, Nextdraft checks for published stable releases on startup and every six hours while running. Review the release notes in **Models → Software Updates**. Finish uploads, edits and chats first and keep a private backup. On Windows, quit the studio server and reopen the shortcut or use `npm run app` to complete queued updates.
+
+See the [installer, migration and recovery guide](docs/UPDATES.md) or [publish a verified update as a maintainer](docs/UPDATES.md#publish-an-update-as-the-maintainer).
 
 - **In the app:** **Models → Software Updates → Install Update** shows the incoming changes with a link to the full diff. The updater applies the exact reviewed commit when it is a fast-forward and installs changed dependencies from the lockfile with lifecycle scripts disabled.
 - **In a terminal:** `./update.sh` shows the same summary and asks before applying.
 - **Installed from a ZIP, or blocked by "local edits" after editing an agent or skill?** [Run the one-time fix](docs/GETTING_STARTED.md#if-software-updates-wont-install) to get in-app updates and keep your data and edits.
-- **From a newer archive:** Verify and unpack the new archive in a separate directory. Quit Nextdraft and copy your `data/db.json`, `data/brain/`, `data/custom/`, `data/attachments/`, `data/media/`, `data/video-jobs/` and local `.env.local` if present. If you edited files in `data/personas/` or `data/skills/`, copy those into `data/custom/personas/` or `data/custom/skills/`. Keep referenced source footage at its existing path. Run setup, then launch the new copy and verify your projects before removing the old directory.
+- **From a newer archive:** Verify and unpack the new archive in a separate directory. Quit Nextdraft and copy your `data/db.json`, `data/brain/`, `data/custom/`, `data/attachments/`, `data/publishing/`, `data/media/`, `data/video-jobs/` and local `.env.local` if present. If you edited files in `data/personas/` or `data/skills/`, copy those into `data/custom/personas/` or `data/custom/skills/`. Keep referenced source footage at its existing path. Run setup, then launch the new copy and verify your projects before removing the old directory.
 
 The updater checks for tracked edits and refuses to overwrite ignored files. A dependency installation failure attempts to restore the prior commit and reinstall its dependencies. Follow the error message if either recovery step fails. Restart the studio after an update.
 
@@ -184,6 +189,7 @@ Quit the studio and remove `Nextdraft.app` from `/Applications` or `~/Applicatio
 - The studio binds to `127.0.0.1`. A local session protects studio pages and APIs. The macOS wrapper verifies the local studio before passing its session token. TikTok OAuth callbacks require their own one-time state, and the wrapper's identity check returns a challenge signature.
 - API keys and OAuth credentials saved in Settings are stored in `data/db.json` and its recovery backups with owner-only file permissions. State and settings APIs mask configured keys and omit OAuth secrets. The local session token is stored separately in `data/.session-token`. Provider CLIs manage their own sign-in files.
 - The media API checks resolved paths and supported file signatures. Keep originals at their referenced paths when you open a project in another editor.
+- YouTube and X use separate publishing credentials in `data/publishing/`. These files contain sensitive tokens in plain text with local file permissions. Keep your entire data folder and backups private. Each upload requires confirmation. Scheduled dates only affect the local plan.
 - Local Instagram Reels publishing gives Instagram a scoped link to one chosen video through a separate tunnel for up to 30 minutes.
 - CLI and API integrations send the prompts and selected project context needed for your request to the configured provider. Social and email integrations contact their platforms when you enable them.
 - Nextdraft quarantines an unreadable database and restores a valid backup when one exists. With no valid backup, the app reports that recovery is needed.

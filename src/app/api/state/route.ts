@@ -35,6 +35,8 @@ export async function GET() {
     todaySpendUsd: getTodaySpendUsd(db.costLogs),
     monthSpendUsd: getMonthSpendUsd(db.costLogs),
     settings: redactSettings(db.settings),
+    memories: db.memories ?? [],
+    dismissedSuggestions: db.dismissedSuggestions ?? [],
     brainFiles,
     skillFiles,
     personaFiles,

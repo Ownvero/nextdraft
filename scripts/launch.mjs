@@ -80,6 +80,11 @@ if (await portInUse()) {
   process.exit(1);
 }
 
+if (process.platform === "win32") {
+  const { finishUpdate } = await import("./restart-update.mjs");
+  await finishUpdate();
+}
+
 console.log("Starting Nextdraft... (keep this window open while you use it)");
 const next = path.join(root, "node_modules", "next", "dist", "bin", "next");
 const server = spawn(process.execPath, [next, "dev", "-H", "127.0.0.1", "-p", String(port)], {

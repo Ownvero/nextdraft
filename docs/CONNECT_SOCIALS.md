@@ -4,7 +4,11 @@ Credentials entered in Plugins are stored in `data/db.json` and its local recove
 
 ---
 
-## 1. YouTube (Fastest, No API Key Required)
+## Direct uploads from Publish
+
+[Connect YouTube for uploads](youtube-publishing.md) or [connect X for video posts](X_PUBLISHING.md). Each integration requires its own sign-in. Publishing tokens are stored locally in `data/publishing/` and stay out of the shared Creator Brain and database. Keep this directory private.
+
+## 1. YouTube analytics (no API key required)
 
 1. Open **Plugins -> YouTube**.
 2. Enter your YouTube handle (for example `@yourhandle`) or full channel URL.

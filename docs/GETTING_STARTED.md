@@ -1,5 +1,7 @@
 # Getting Started with Nextdraft
 
+For **Windows, Linux and macOS**, start with the [stable installer and update guide](UPDATES.md) once v1.1.0 is available. Return here for studio setup and account connections. The manual Git commands below install the development branch.
+
 A plain-language guide for Mac and Windows. Allow about 20 minutes for setup, plus about 15 minutes each for Instagram and TikTok if you want them.
 
 You'll copy and paste a few short commands. You don't need to understand them; just paste each one and press **Enter**.
@@ -147,10 +149,14 @@ In a project's chat, click **+ File**, drag files in, or paste a screenshot. Dir
 
 ---
 
+### Publishing from the studio
+
+Connect [YouTube](youtube-publishing.md) or [X](X_PUBLISHING.md) from **Publish**. A connection in Plugins retrieves analytics separately. The content plan saves dates locally. Use the destination's review and confirmation controls to upload immediately.
+
 ## Part 4: Keep Nextdraft up to date
 
 1. In Nextdraft, go to **Models → Software Updates** and click **Install Update** if there is one.
-2. Quit Nextdraft and open it again.
+2. Quit Nextdraft and open it again. On Windows close the server window and use the shortcut or `npm run app`. See [first-time Windows migration](UPDATES.md#moving-an-older-windows-git-installation-to-stable-updates) for older installations.
 
 Updates change the app, not your projects, connections, or agent and skill edits.
 

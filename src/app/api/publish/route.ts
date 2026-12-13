@@ -1,3 +1,4 @@
+import { publishing } from "@/lib/upload-progress";
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
@@ -264,7 +265,7 @@ export async function GET() {
   const direct = {
     tiktok: Boolean(plugins.tiktok.accessToken),
     instagram: Boolean(plugins.instagram.accessToken && plugins.instagram.accountId),
-    youtube: Boolean(plugins.youtube.handle || plugins.youtube.channelUrl),
+
   };
 
   return NextResponse.json({
@@ -273,6 +274,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
+  let active: string | undefined;
   try {
     const body = (await req.json()) as {
       cardId: string;
@@ -285,6 +287,9 @@ export async function POST(req: NextRequest) {
       publicVideoUrl?: string;
     };
 
+    if (!["local", "instagram", "tiktok-draft"].includes(body.mode)) {
+      return NextResponse.json({ error: "Unknown publishing mode" }, { status: 400 });
+    }
     if (!body.cardId) {
       return NextResponse.json({ error: "cardId required" }, { status: 400 });
     }
@@ -317,6 +322,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (body.mode !== "local") {
+      if (publishing.has(body.mode)) return NextResponse.json({error: "Upload already in progress."}, {status: 409});
+      active = body.mode;
+      publishing.add(active);
+    }
     let detailMessage: string | undefined;
 
     if (body.mode === "tiktok-draft") {
@@ -380,5 +390,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const message = err instanceof Error ? err.message : "Publish failed";
     return NextResponse.json({ error: scrubCurrentSecrets(message) }, { status: 500 });
+  } finally {
+    if (active) publishing.delete(active);
   }
 }

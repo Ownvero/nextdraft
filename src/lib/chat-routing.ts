@@ -31,6 +31,7 @@ const ACTION_REQUEST = /^(?:apply|edit|revise|re-edit|redo|remake|re-render|recu
 
 export function routeProjectChat(params: {
   prompt: string;
+  strategyMode?: boolean;
   role?: AgentRole;
   hasProjectVideo: boolean;
   hasFootage?: boolean;
@@ -38,6 +39,7 @@ export function routeProjectChat(params: {
   /** Images or documents attached for an agent to read. */
   hasFiles?: boolean;
 }): ChatIntent {
+  if (params.strategyMode) return { action: "chat", role: "chief" };
   const { prompt, role, hasProjectVideo, hasFootage, hasReference, hasFiles } = params;
   // Only an address at the start of a message selects an agent. Handles and
   // agent names inside a brief are part of the content.

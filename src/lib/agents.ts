@@ -1,3 +1,5 @@
+import { memoryContext } from "./creator-memory";
+import { conversationContext, isStrategyTurn, strategyGuidance } from "./conversation";
 import path from "node:path";
 import { callLlm } from "./llm";
 import { scrubSecretsFromText } from "./redact";
@@ -200,7 +202,8 @@ export async function runAgentTurn(
   userPrompt: string,
   routedTo: AgentRole,
   activeCardId?: string,
-  files: ChatFile[] = []
+  files: ChatFile[] = [],
+  strategyMode = false
 ): Promise<{
   userMessage: ChatMessage;
   replyMessage: ChatMessage;
@@ -240,28 +243,16 @@ export async function runAgentTurn(
       ? freshDb.cards.find((c) => c.id === activeCardId)
       : undefined;
 
-    // Recent conversation turns inside THIS project (excluding the brand-new message just pushed)
-    const projectHistory = activeCardId
-      ? freshDb.messages
-          .filter((m) => m.cardId === activeCardId && m.id !== userMessage.id)
-          .slice(-16)
-      : [];
+    const projectHistory = freshDb.messages.filter(
+      m => m.cardId === activeCardId && m.id !== userMessage.id
+    );
+    const strategy = strategyMode || (routedTo === "chief" || routedTo === "researcher" || routedTo === "scriptwriter")
+      && isStrategyTurn(userPrompt, projectHistory);
 
     const creatorName = freshDb.settings.profile?.creatorName?.trim() || "Creator";
     const studioName = freshDb.settings.profile?.studioName?.trim() || "Creator Studio";
 
-    const historyContext =
-      projectHistory.length > 0
-        ? "\n\n---\n# CONVERSATION HISTORY IN THIS PROJECT (READ FOR CONTINUITY)\n" +
-          projectHistory
-            .map((m) => {
-              const who = m.sender === "user" ? creatorName : m.sender.toUpperCase();
-              const body = m.content.replace(/\s+/g, " ").trim().slice(0, 700);
-              const names = (m.attachments?.files ?? []).map((f) => f.name).join(", ");
-              return `[${who}]: ${body}${names ? ` (attached: ${names})` : ""}`;
-            })
-            .join("\n")
-        : "";
+    const historyContext = conversationContext(projectHistory, creatorName);
 
     const otherProjects = freshDb.cards
       .filter((c) => c.id !== activeCardId)
@@ -278,7 +269,7 @@ export async function runAgentTurn(
       );
 
     const studioPipelineContext =
-      otherProjects.length > 0
+      otherProjects.length > 0 && /\b(other projects|projects|pipeline|studio overview)\b/i.test(userPrompt)
         ? `\n\n---\n# OTHER ACTIVE PROJECTS IN ${studioName.toUpperCase()}\n${otherProjects.join("\n")}`
         : "";
 
@@ -351,12 +342,13 @@ export async function runAgentTurn(
       projectHistory.filter((m) => m.sender === "user").map((m) => m.content)
     );
 
-    const systemPrompt = `Current Date: ${todayStr}\n\n${persona}${brainContext}${projectContext}${studioPipelineContext}${historyContext}${liveDataContext}${inspectedVideoContext}${socialContext}${turnFiles.context}`;
+    const systemPrompt = `Current Date: ${todayStr}\n\n${persona}${strategy ? strategyGuidance : ""}${brainContext}${memoryContext(freshDb.memories ?? [])}${projectContext}${studioPipelineContext}${historyContext}${liveDataContext}${inspectedVideoContext}${socialContext}${turnFiles.context}`;
 
     let llmResult;
     try {
       llmResult = await callLlm({
         agent: routedTo,
+        strategy,
         systemPrompt,
         userPrompt,
         imagePaths: imagePaths.length > 0 ? imagePaths : undefined,

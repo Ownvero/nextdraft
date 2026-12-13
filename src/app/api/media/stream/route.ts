@@ -1,3 +1,4 @@
+import { matchesReview } from "@/lib/video-review";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -85,7 +86,7 @@ export async function GET(req: NextRequest) {
     const status = err instanceof UnsafePathError ? err.status : 400;
     return NextResponse.json({ error: (err as Error).message }, { status });
   }
-  if (!isAllowedPath(resolved)) {
+  if (!isAllowedPath(resolved) && (download || !matchesReview(resolved, searchParams.get("review")))) {
     return NextResponse.json({ error: "Access denied for path" }, { status: 403 });
   }
 

@@ -1,7 +1,10 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import studioPackage from "../../package.json";
 import { UPDATE_GUIDE_URL, updateStatusMessage, type UpdateInfo } from "@/lib/update-status";
+import { MemoryDialog, MemoryPanel, type MemoryDraft } from "./CreatorMemories";
+import type { CreatorMemory } from "@/lib/types";
 import { BrandLogo, BrandMark } from "./BrandLogo";
 import {
   Bell,
@@ -88,6 +91,8 @@ interface DashboardState {
   todaySpendUsd: number;
   monthSpendUsd: number;
   settings: SettingsConfig;
+  memories?: CreatorMemory[];
+  dismissedSuggestions?: string[];
   brainFiles: BrainFile[];
   skillFiles?: BrainFile[];
   personaFiles?: BrainFile[];
@@ -302,6 +307,8 @@ export default function CreatorDashboard() {
   const [renameDraft, setRenameDraft] = useState("");
 
   // Director prompt + attachments
+  const [memoryDraft, setMemoryDraft] = useState<MemoryDraft | null>(null);
+  const [strategyProjects, setStrategyProjects] = useState<Record<string, boolean>>({});
   const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);
   const [workingPersona, setWorkingPersona] = useState<StudioPersona | null>(null);
@@ -421,10 +428,18 @@ export default function CreatorDashboard() {
       .then((s) => setCliStatus(s))
       .catch(() => {});
     const controller = new AbortController();
-    void checkForUpdates(controller.signal).then((info) => {
-      if (!controller.signal.aborted) setUpdateInfo((current) => current ?? info);
-    });
-    return () => controller.abort();
+    const refreshRelease = async () => {
+      const info = await checkForUpdates(controller.signal);
+      if (!controller.signal.aborted) {
+        setUpdateInfo(previous => previous?.status === "queued" || previous?.status === "installed" ? previous : info);
+      }
+    };
+    void refreshRelease();
+    const interval = window.setInterval(() => void refreshRelease(), 6 * 60 * 60 * 1000);
+    return () => {
+      window.clearInterval(interval);
+      controller.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -452,13 +467,18 @@ export default function CreatorDashboard() {
 
   const handleInstallUpdate = async () => {
     if (installingUpdate || updateInfo?.status !== "available" || !updateInfo.remoteFullSha) return;
+    if (hasRunningVideoJob || hasActiveChat) {
+      showToast("Wait for active edits and conversations to finish before updating.");
+      return;
+    }
     const files = updateInfo.changedFiles ?? [];
     const summary =
-      `Install update ${updateInfo.remoteSha}` +
+      `Install ${updateInfo.releaseTag} (${updateInfo.remoteSha})` +
       (updateInfo.latestMessage ? ` (${updateInfo.latestMessage})` : "") +
-      `?\n\n${updateInfo.commitCount ?? "?"} commit(s), ${files.length} file(s) changed` +
+      `?\n\n${updateInfo.commitCount ?? "?"} commit(s), ${files.length}${files.length === 200 ? "+" : ""} file(s) changed` +
       (files.length ? `:\n${files.slice(0, 15).join("\n")}${files.length > 15 ? "\n…" : ""}` : ".") +
-      (updateInfo.compareUrl ? `\n\nFull diff: ${updateInfo.compareUrl}` : "");
+      (updateInfo.compareUrl ? `\n\nFull diff: ${updateInfo.compareUrl}` : "") +
+      "\n\nSave your work first. Restart Nextdraft after installation.";
     if (!window.confirm(summary)) return;
     setInstallingUpdate(true);
     try {
@@ -469,8 +489,8 @@ export default function CreatorDashboard() {
       });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "Update failed");
-      showToast(json.message || "Updated! Reload the app.");
-      await handleCheckForUpdates();
+      setUpdateInfo({ status: json.queued ? "queued" : "installed", localSha: json.localSha, releaseTag: updateInfo.releaseTag });
+      showToast(json.message || "Update installed. Restart Nextdraft.");
     } catch (err) {
       showToast(err instanceof Error ? err.message : "Update failed");
     } finally {
@@ -542,6 +562,7 @@ export default function CreatorDashboard() {
   const activeCard =
     data?.cards.find((c) => c.id === activeCardId) || data?.cards[0] || null;
 
+  const strategyMode = Boolean(activeCard && strategyProjects[activeCard.id]);
   // Strictly scope messages to the active Project (matched by cardId or by linked videoJobId)
   const projectJobIds = new Set(
     (data?.videoJobs || [])
@@ -732,6 +753,7 @@ export default function CreatorDashboard() {
         : undefined;
 
     const intent = routeProjectChat({
+      strategyMode,
       prompt: text,
       hasProjectVideo: Boolean(data?.videoJobs?.some((job) => job.cardId === activeCard.id)),
       hasFootage: Boolean(attachmentsPayload?.footagePaths?.length),
@@ -790,6 +812,7 @@ export default function CreatorDashboard() {
         body: JSON.stringify({
           prompt: text,
           role: "chief",
+          strategyMode,
           cardId: activeCard.id,
           attachments: attachmentsPayload,
         }),
@@ -1280,6 +1303,7 @@ export default function CreatorDashboard() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden surface-app">
+      {memoryDraft && <MemoryDialog draft={memoryDraft} close={()=>setMemoryDraft(null)} refresh={fetchState}/>}
       {/* ULTRA-CLEAN TOP HUD BAR */}
       <header className="hud-top-beam z-20 flex h-14 shrink-0 items-center justify-between bg-[var(--color-background-surface)] px-5 backdrop-blur-md">
         <div className="flex min-w-0 items-center gap-3.5">
@@ -1350,7 +1374,7 @@ export default function CreatorDashboard() {
               onClick={() => setView("settings")}
               className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-text-success)] transition hover:bg-emerald-500/25"
             >
-              Update available
+              {updateInfo.releaseTag} available
             </button>
           )}
           <button
@@ -1697,6 +1721,22 @@ export default function CreatorDashboard() {
                     attachBrowserFiles(Array.from(e.dataTransfer.files));
                   }}
                 >
+                  <div className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] px-4 py-2">
+                    <div className="inline-flex rounded-lg bg-[var(--color-background-muted)] p-1">
+                      {["Director", "Strategy"].map(mode => {
+                        const selected = strategyMode === (mode === "Strategy");
+                        return <button type="button" key={mode} aria-pressed={selected}
+                          disabled={sending || !!chatPicking || Boolean(chatFootagePaths.length || chatReferencePath || chatReferenceUrl.trim())}
+                          onClick={() => {
+                            setShowRefUrlInput(false);
+                            setStrategyProjects(prev => ({...prev, [activeCard.id]: mode === "Strategy"}));
+                          }}
+                          className={`rounded-md px-3 py-1 text-xs font-medium disabled:opacity-50 ${selected ? "bg-[var(--color-background-surface)] text-primary shadow-sm" : "text-secondary"}`}>{mode}</button>;
+                      })}
+                    </div>
+                    {strategyMode && <span className="text-[11px] text-secondary">Discuss ideas without starting an edit.</span>}
+                    <button type="button" className="ml-auto inline-flex items-center gap-1 text-[11px] text-secondary hover:text-primary" onClick={()=>setView("brain")}><Brain size={13}/> Memory · {data.memories?.length ?? 0}</button>
+                  </div>
                   <div className="flex-1 space-y-4 overflow-y-auto p-4">
                     {projectMessages.length === 0 ? (
                       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -1705,10 +1745,13 @@ export default function CreatorDashboard() {
                           {activeCard.title}
                         </h2>
                         <div className="mt-4 flex flex-wrap justify-center gap-2">
-                          {[
+                          {(strategyMode ? [
+                            "Which audience should I prioritise and why?",
+                            "Challenge my positioning and give me three angles to test",
+                          ] : [
                             "Research 3 viral Reel ideas for my niche right now",
                             "Write a punchy 45-second script in my voice",
-                          ].map((q) => (
+                          ]).map((q) => (
                             <button
                               key={q}
                               onClick={() => handleSendToDirector(q)}
@@ -1848,6 +1891,12 @@ export default function CreatorDashboard() {
                                 );
                               })()}
                             </div>
+                            {!msgJob && m.content.trim() && !m.id.startsWith("optimistic-") && (
+                              <button type="button" className="mt-1 inline-flex items-center gap-1 px-1 text-[10px] text-secondary hover:text-primary"
+                                onClick={() => setMemoryDraft(data.memories?.find(n => n.sourceId === m.id) ?? {sourceId: m.id, text: m.content})}>
+                                <Brain size={11}/>{data.memories?.some(n => n.sourceId === m.id) ? "Edit memory" : "Remember"}
+                              </button>
+                            )}
                           </div>
                         );
                       })
@@ -1982,7 +2031,15 @@ export default function CreatorDashboard() {
                       }}
                       className="flex items-center gap-2"
                     >
-                      <input
+                      <textarea
+                        rows={strategyMode ? 2 : 1}
+                        aria-label={strategyMode ? "Strategy message" : "Director message"}
+                        onKeyDown={e => {
+                          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                            e.preventDefault();
+                            void handleSendToDirector();
+                          }
+                        }}
                         value={prompt}
                         onChange={(e) => setPrompt(e.target.value)}
                         onPaste={(e) => {
@@ -1991,8 +2048,8 @@ export default function CreatorDashboard() {
                           e.preventDefault();
                           attachBrowserFiles(pasted);
                         }}
-                        placeholder={draggingFiles ? "Drop to attach..." : "Message Director, or attach files or footage..."}
-                        className="flex-1 bg-transparent px-1.5 py-1 text-sm text-primary outline-none placeholder:text-secondary"
+                        placeholder={draggingFiles ? "Drop to attach..." : strategyMode ? "Talk through an idea or decision…" : "Message Director, or attach files or footage..."}
+                        className="min-w-0 flex-1 resize-y bg-transparent px-1.5 py-1 text-sm text-primary outline-none placeholder:text-secondary"
                       />
                       <button
                         type="submit"
@@ -2013,6 +2070,7 @@ export default function CreatorDashboard() {
                       >
                         <FileText className="h-3 w-3 text-primary" /> + File
                       </button>
+                      {!strategyMode && <>
                       <button
                         type="button"
                         onClick={() => handleChatPick("files")}
@@ -2044,6 +2102,7 @@ export default function CreatorDashboard() {
                       >
                         <Link2 className="h-3 w-3 text-primary" /> + Ref URL
                       </button>
+                      </>}
                     </div>
                   </div>
                 </section>
@@ -2439,6 +2498,8 @@ export default function CreatorDashboard() {
 
           {view === "brain" && (
             <div className="h-full overflow-y-auto p-5">
+              <MemoryPanel notes={data.memories ?? []} messages={data.messages} dismissed={data.dismissedSuggestions ?? []}
+                edit={setMemoryDraft} refresh={fetchState}/>
               <div className="mx-auto grid max-w-5xl grid-cols-1 gap-5 md:grid-cols-4">
                 <div className="space-y-4">
                   <Button
@@ -2998,16 +3059,26 @@ export default function CreatorDashboard() {
                         Software Updates
                       </h2>
                       <div className="mt-0.5 text-xs text-secondary">
-                        {updateInfo?.localSha
-                          ? `Installed: ${updateInfo.localSha}`
-                          : "Ownvero/nextdraft"}
+                        Nextdraft v{studioPackage.version} · {updateInfo?.localSha ? `Build ${updateInfo.localSha}` : "Ownvero/nextdraft"}
+                        <div>Checks every six hours while open. You choose when to install.</div>
                       </div>
                       {updateInfo && (
                         <div className="mt-1 text-xs text-secondary">
                           {updateStatusMessage(updateInfo)}
-                          {updateInfo.status === "available" && updateInfo.latestMessage
-                            ? ` · ${updateInfo.latestMessage}`
-                            : ""}
+                          {updateInfo.status === "available" && (
+                            <div className="mt-2 max-w-xl space-y-1">
+                              {updateInfo.releaseNotes && (
+                                <details>
+                                  <summary className="cursor-pointer font-medium text-primary">What’s new</summary>
+                                  <p className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words">{updateInfo.releaseNotes}</p>
+                                </details>
+                              )}
+                              <div className="flex gap-3">
+                                <a className="underline" href={updateInfo.releaseUrl} target="_blank" rel="noreferrer">Release notes</a>
+                                <a className="underline" href={updateInfo.compareUrl} target="_blank" rel="noreferrer">Review changes</a>
+                              </div>
+                            </div>
+                          )}
                           {(updateInfo.status === "archive" || updateInfo.status === "diverged") && (
                             <>
                               {" "}

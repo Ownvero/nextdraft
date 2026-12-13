@@ -95,6 +95,7 @@ export interface ContentCard {
   transcript?: string;
   videoMeta?: VideoMeta;
   lastRenderStats?: RenderStats;
+  uploads?: { provider: "youtube" | "x"; id: string; createdAt: string; visibility?: string }[];
   publishTitle?: string;
   publishCaption?: string;
   firstComment?: string;
@@ -283,7 +284,16 @@ export interface SettingsConfig {
   plugins: ChannelPluginsConfig;
 }
 
+export interface CreatorMemory {
+  id: string;
+  text: string;
+  sourceId?: string;
+  updatedAt: string;
+}
+
 export interface DatabaseState {
+  memories?: CreatorMemory[];
+  dismissedSuggestions?: string[];
   cards: ContentCard[];
   leads: OutreachLead[];
   messages: ChatMessage[];

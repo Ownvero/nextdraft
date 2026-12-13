@@ -158,6 +158,8 @@ function normalizeDb(parsed: Partial<DatabaseState>): DatabaseState {
     });
   }
   return {
+    memories: parsed.memories ?? [],
+    dismissedSuggestions: parsed.dismissedSuggestions ?? [],
     cards: parsed.cards ?? [],
     leads: parsed.leads ?? [],
     messages: parsed.messages ?? [],
@@ -269,6 +271,7 @@ function quarantine(filePath: string): string | null {
 function hasUserData(db: DatabaseState): boolean {
   return Boolean(
     db.settings.onboardingCompleted ||
+      db.memories?.length ||
       db.cards.length ||
       db.messages.length ||
       db.leads.length ||

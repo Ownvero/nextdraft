@@ -34,6 +34,7 @@ export async function POST(req: NextRequest) {
   try {
     const body = (await req.json()) as {
       prompt?: string;
+      strategyMode?: boolean;
       role?: AgentRole;
       cardId?: string;
       attachments?: {
@@ -63,7 +64,12 @@ export async function POST(req: NextRequest) {
     const projectJob = body.cardId
       ? db.videoJobs.find((j) => j.cardId === body.cardId)
       : undefined;
+    const strategyMode = body.strategyMode === true;
+    if (strategyMode && (body.attachments?.footagePaths?.length || body.attachments?.referenceUrl || body.attachments?.referencePath)) {
+      return NextResponse.json({error: "Switch to Director to send footage or an editing reference."}, {status: 400});
+    }
     const intent = routeProjectChat({
+      strategyMode,
       prompt,
       role: body.role,
       hasProjectVideo: Boolean(projectJob),
@@ -123,7 +129,9 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const result = await runAgentTurn(prompt, intent.role, body.cardId, files);
+    const result = strategyMode
+      ? await runAgentTurn(prompt, intent.role, body.cardId, files, true)
+      : await runAgentTurn(prompt, intent.role, body.cardId, files);
     return NextResponse.json(result);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Agent run failed";

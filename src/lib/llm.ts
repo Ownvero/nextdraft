@@ -94,6 +94,7 @@ export interface LlmCallOptions {
   agent: AgentRole;
   systemPrompt: string;
   userPrompt: string;
+  strategy?: boolean;
   maxTokens?: number;
   imagePaths?: string[];
   /** Text of attached documents. Too long for a command line, so CLIs get it another way. */
@@ -262,7 +263,8 @@ async function callProvider(
       opts.userPrompt,
       opts.imagePaths,
       opts.documents,
-      opts.hasAttachedFiles
+      opts.hasAttachedFiles,
+      opts.strategy
     );
   }
   if (provider === "antigravity-cli") {
@@ -545,10 +547,13 @@ async function callClaudeCli(
     const augmented = localImages.length
       ? `${userPrompt}\n\nRead these prepared images before answering:\n${localImages.join("\n")}`
       : userPrompt;
-    if (documents) input = `${augmented}\n\n${documents}`;
+    // Long project conversations can exceed Windows command-line limits.
+    input = documents ? `${augmented}\n\n${documents}` : augmented;
+    const context = `${systemPrompt}\n\n[SPEED & TOOL BUDGET]: Use at most ${Math.max(2, localImages.length + 1)} tool calls, then write your response.`;
+    const contextFile = path.join(workDir, "context.txt");
+    fs.writeFileSync(contextFile, context, { mode: 0o600 });
     const flags = [
-      "-p", ...(documents ? [] : [augmented]), "--append-system-prompt",
-      `${systemPrompt}\n\n[SPEED & TOOL BUDGET]: Use at most ${Math.max(2, localImages.length + 1)} tool calls, then write your response.`,
+      "-p", "--append-system-prompt-file", contextFile,
       "--output-format", "text",
       "--safe-mode", "--setting-sources", "", "--no-session-persistence",
       "--permission-mode", "dontAsk",
@@ -599,7 +604,8 @@ async function callCodexCli(
   userPrompt: string,
   imagePaths?: string[],
   documents?: string,
-  hasAttachedFiles = false
+  hasAttachedFiles = false,
+  strategy = false
 ): Promise<LlmCallResult> {
   const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}`;
   const resultFile = "reply.txt";
@@ -618,19 +624,19 @@ async function callCodexCli(
       "-c", `permissions.chat.filesystem={":minimal"="read",${readRules}}`,
       "-c", "permissions.chat.network.enabled=false",
       "-c", 'approval_policy="never"',
-      "-c", 'model_reasoning_effort="low"',
+      "-c", strategy ? 'model_reasoning_effort="high"' : 'model_reasoning_effort="low"',
       // "cached" searches without visiting pages, so a file can't send data to one.
       "-c", `web_search="${hasAttachedFiles ? "cached" : "live"}"`,
       "-o", path.join(workDir, resultFile),
     ];
     for (const img of (imagePaths || []).filter((p) => fs.existsSync(p))) flags.push("-i", img);
     if (validCodexModel) flags.push("--model", model);
-    return [...flags, documents ? "-" : combined];
+    return [...flags, "-"];
   };
 
   try {
-    const { stdout } = await runCliProcess("codex", args, hasAttachedFiles ? 240_000 : 120_000, resultFile,
-      () => (documents ? `${combined}\n\n${documents}` : undefined));
+    const { stdout } = await runCliProcess("codex", args, hasAttachedFiles || strategy ? 240_000 : 120_000, resultFile,
+      () => (documents ? `${combined}\n\n${documents}` : combined));
     return {
       text: stdout.trim(),
       provider: "codex-cli",
@@ -670,7 +676,13 @@ async function callAntigravityCli(
     if (documents) fs.writeFileSync(documentFile, documents, { mode: 0o600 });
     const documentNote = documents ? `\n\nRead the attached documents before answering:\n${documentFile}` : "";
     const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}${imageNote}${documentNote}`;
-    const flags = ["--mode", "default", "--sandbox", "-p", combined];
+    let request = combined;
+    if (combined.length > 20000 || Buffer.byteLength(combined) > 60000) {
+      const requestFile = path.join(workDir, "request.txt");
+      fs.writeFileSync(requestFile, combined, {mode: 0o600});
+      request = "Read the creator brief and user request in request.txt in this workspace, then answer the request.";
+    }
+    const flags = ["--mode", "default", "--sandbox", "-p", request];
     if (validModel) flags.push("--model", model);
     return flags;
   };

@@ -20,3 +20,5 @@ tsconfig.tsbuildinfo
 data/.session-token
 data/*.corrupt.*.json
 data/*.tmp
+
+data/publishing/

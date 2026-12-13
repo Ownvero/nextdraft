@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.1.0 (release candidate)
+
+- Added direct MP4 uploads to YouTube and X with account review, progress and per-project upload history. Each creator authorises their own accounts.
+- Added a discussion-only Strategy mode and creator-approved shared memories. Review suggestions in Brain & Skills or choose Remember in a project.
+- Added a stable installer for Windows, macOS and Linux. Models shows release notes and offers updates when a new stable release passes verification.
+- Expanded project history for longer conversations and kept large CLI requests within operating-system command limits.
 
 - Attach images, PDF, Word (.docx), TXT, Markdown and CSV files in project chat for Director and the other agents to read: use **+ File**, drag and drop, or paste a screenshot. Images need a signed-in Claude, ChatGPT or Antigravity CLI.
 - Fixed edited agents and skills blocking **Install Update**. Your versions are now saved in `data/custom/`, so updates leave them alone.
