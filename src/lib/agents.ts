@@ -1,6 +1,9 @@
-import { memoryContext } from "./creator-memory";
-import { conversationContext, isStrategyTurn, strategyGuidance } from "./conversation";
-import path from "node:path";
+import { contextBudget, estimateTokens, fitText } from "./context-budget";
+import { selectMemories } from "./creator-memory";
+import { honestyGuidance, isStrategyTurn, selectHistory, strategyGuidance } from "./conversation";
+import { refreshSummary } from "./thread-summary";
+import { terms } from "./relevance";
+import { STRATEGY_THREAD } from "./threads";
 import { callLlm } from "./llm";
 import { scrubSecretsFromText } from "./redact";
 import {
@@ -20,13 +23,29 @@ import {
   extractVideoUrlsFromText,
   inspectVideoUrl,
 } from "./video-inspector";
-import type { AgentRole, ChatMessage } from "./types";
+import type { AgentRole, ChatMessage, ContentCard, TurnDiagnostics, VideoJob } from "./types";
+
+/** Template lines nobody filled in look like facts with the answer missing, so leave them out. */
+export function filledIn(markdown: string): string {
+  const lines = markdown.split("\n").filter((line) => !/^\s*[-*]\s+[^:]{1,60}:\s*[$£€]?\s*$/.test(line));
+  // Then drop any heading left with nothing under it.
+  return lines
+    .filter((line, i) => {
+      const level = line.match(/^(#+)\s/)?.[1].length;
+      if (!level || level === 1) return true;
+      const next = lines.slice(i + 1).find((l) => l.trim());
+      return Boolean(next && (next.match(/^(#+)\s/)?.[1].length ?? 99) > level);
+    })
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
 
 function buildScopedBrainContext(role: AgentRole): string {
   const brainFiles = readBrainFiles();
   // Always include permanent Creator Brain memory.md plus role-specific docs
   const relevantNames: Record<AgentRole, string[]> = {
-    chief: ["memory", "voice", "audience", "sponsorships"],
+    chief: ["memory", "voice", "audience", "sponsorships", "visual-style"],
     researcher: ["memory", "audience", "voice"],
     scriptwriter: ["memory", "voice", "audience"],
     outreach: ["memory", "sponsorships", "audience"],
@@ -41,12 +60,16 @@ function buildScopedBrainContext(role: AgentRole): string {
 
   return (
     "\n\n---\n# SHARED BRAND BRAIN & CREATOR MEMORY\n" +
-    selected.map((f) => `## ${f.filename}\n${f.content}`).join("\n\n")
+    selected.map((f) => `## ${f.filename}\n${filledIn(f.content)}`).join("\n\n")
   );
 }
 
 const SOCIAL_TOPIC =
-  /youtube|tiktok|instagram|\b(yt|ig|reels?|shorts?|followers?|subs|subscribers?|posts?|posted|videos?|channel|uploads?|uploaded|analytics|views|stats|my account|plugins?|first|oldest|earliest|latest|best performing|history)\b/i;
+  /youtube|tiktok|instagram|\b(?:yt|ig|followers?|subs|subscribers?|channel|uploads?|uploaded|posted|analytics|views|stats|my account|plugins?|best performing)\b|\b(?:my|our|last|latest|recent|newest|first|oldest|earliest|top|best)\s+(?:\w+\s+){0,2}(?:videos?|posts?|reels?|shorts?)\b/i;
+
+// Looking things up takes time and fills the prompt, so a passing mention of trends isn't enough.
+const OUTSIDE_RESEARCH =
+  /\b(?:find|look (?:up|for|into)|search|research|show me|check|compare|analy[sz]e|who else|which (?:creators|channels|videos)|what(?:['’]s| is| are)?)\b[^.!?\n]{0,80}\b(?:similar videos|videos|outliers?|competitors?|trending|trends?|viral|other creators?|channels?)\b|\b(?:performed really well|done really well)\b/i;
 
 /**
  * Does this turn need live account data? Short follow-ups ("check it again")
@@ -198,6 +221,42 @@ export function getActiveChats(): Record<string, ActiveChatTurn> {
   return { ...g.__nextdraftActiveChats! };
 }
 
+/** Projects whose title the creator used. Every distinctive word has to be there, so a shared word isn't a match. */
+export function projectsNamed(prompt: string, cards: ContentCard[]): ContentCard[] {
+  const said = new Set(terms(prompt));
+  const plain = prompt.toLowerCase();
+  return cards
+    .filter((card) => {
+      const title = terms(card.title);
+      return card.title.trim().length > 3 &&
+        (plain.includes(card.title.trim().toLowerCase()) || title.length >= 2 && title.every((word) => said.has(word)));
+    })
+    .slice(0, 2);
+}
+
+function describeProject(card: ContentCard, job: VideoJob | undefined, prompt: string, budget: number, excerpted: string[]): string {
+  const fit = (label: string, text: string, share: number) => {
+    const result = fitText(text, Math.floor(budget * share), prompt);
+    if (result.cut) excerpted.push(label);
+    return `${label}:\n${result.text}\n`;
+  };
+  const video = job
+    ? `\n### CURRENT VIDEO EDIT IN THIS PROJECT (CUTTER JOB ${job.id}, v${job.version})\n` +
+      `Status: ${job.status} | Duration: ${job.outputDurationSec ?? "?"}s | Output: ${job.outputVideoPath || "rendering..."}\n` +
+      `Attached Footage: ${(job.footagePaths || []).map((p) => p.replace(/\/+$/, "").split("/").pop()).join(", ") || "none"}\n` +
+      fit("Edit Brief", job.prompt, 0.12) +
+      (job.revisions?.length ? fit("Changes requested so far", job.revisions.map((r) => `v${r.version}: ${r.request}`).join("\n"), 0.12) : "") +
+      (job.summary ? fit("Cutter's Summary of What Was Edited", job.summary, 0.12) : "") +
+      `Answer questions about this edit using the stored status and summary above. The app handles render requests separately. Do not launch a render or claim that you started, restarted, or verified a revision in this chat turn. If the request is unclear, ask which change they want applied to the current cut.\n`
+    : "";
+  return (
+    (card.strategyBrief ? fit("What this project is for, agreed in the general conversation", card.strategyBrief.text, 0.12) : "") +
+    video +
+    (card.researchNotes ? fit("Saved Research", card.researchNotes, 0.2) : "") +
+    (card.script ? fit("Confirmed Script", card.script, 0.4) : "")
+  );
+}
+
 export async function runAgentTurn(
   userPrompt: string,
   routedTo: AgentRole,
@@ -233,12 +292,11 @@ export async function runAgentTurn(
   };
 
   try {
-    const persona = readPersona(routedTo);
-    const brainContext = buildScopedBrainContext(routedTo);
-    const todayStr = new Date().toISOString().slice(0, 10);
-
-    // Include active project's confirmed script/research + recent conversation history
+    const started = Date.now();
     const freshDb = readDb();
+    const { provider, model } = freshDb.settings.roleModels[routedTo];
+    const budget = contextBudget(provider);
+    const general = activeCardId === STRATEGY_THREAD;
     const activeCard = activeCardId
       ? freshDb.cards.find((c) => c.id === activeCardId)
       : undefined;
@@ -246,68 +304,45 @@ export async function runAgentTurn(
     const projectHistory = freshDb.messages.filter(
       m => m.cardId === activeCardId && m.id !== userMessage.id
     );
-    const strategy = strategyMode || (routedTo === "chief" || routedTo === "researcher" || routedTo === "scriptwriter")
+    const strategy = strategyMode || general || (routedTo === "chief" || routedTo === "researcher" || routedTo === "scriptwriter")
       && isStrategyTurn(userPrompt, projectHistory);
 
     const creatorName = freshDb.settings.profile?.creatorName?.trim() || "Creator";
     const studioName = freshDb.settings.profile?.studioName?.trim() || "Creator Studio";
 
-    const historyContext = conversationContext(projectHistory, creatorName);
-
-    const otherProjects = freshDb.cards
-      .filter((c) => c.id !== activeCardId)
-      .slice(0, 8)
-      .map(
-        (c) =>
-          `- ${c.title} (${
-            c.renderedVideoPath
-              ? "rough cut ready"
-              : c.script?.trim()
-              ? "script confirmed"
-              : c.stage
-          })`
-      );
-
-    const studioPipelineContext =
-      otherProjects.length > 0 && /\b(other projects|projects|pipeline|studio overview)\b/i.test(userPrompt)
-        ? `\n\n---\n# OTHER ACTIVE PROJECTS IN ${studioName.toUpperCase()}\n${otherProjects.join("\n")}`
-        : "";
-
-    const projectJob = activeCardId
-      ? freshDb.videoJobs.find((j) => j.cardId === activeCardId)
-      : undefined;
-
-    const videoEditContext = projectJob
-      ? `\n\n### CURRENT VIDEO EDIT IN THIS PROJECT (CUTTER JOB ${projectJob.id}, v${projectJob.version})\n` +
-        `Status: ${projectJob.status} | Duration: ${projectJob.outputDurationSec ?? "?"}s | Output: ${projectJob.outputVideoPath || "rendering..."}\n` +
-        `Attached Footage: ${(projectJob.footagePaths || [])
-          .map((p) => p.replace(/\/+$/, "").split("/").pop())
-          .join(", ") || "none"}\n` +
-        `Edit Brief: ${projectJob.prompt.slice(0, 600)}\n` +
-        (projectJob.summary
-          ? `Cutter's Summary of What Was Edited:\n${projectJob.summary.slice(0, 1200)}\n`
-          : "") +
-        `Answer questions about this edit using the stored status and summary above. The app handles render requests separately. Do not launch a render or claim that you started, restarted, or verified a revision in this chat turn. If the request is unclear, ask which change they want applied to the current cut.\n`
-      : "";
-
+    // Only the creator can bring a project into the general conversation, by naming it.
+    const named = general ? projectsNamed(userPrompt, freshDb.cards) : [];
+    const projectBudget = Math.floor(budget.prompt * 0.2 / Math.max(1, named.length));
+    const excerpted: string[] = [];
+    const describe = (card: ContentCard) =>
+      describeProject(card, freshDb.videoJobs.find((j) => j.cardId === card.id), userPrompt, projectBudget, excerpted);
     const projectContext = activeCard
-      ? `\n\n---\n# CURRENT PROJECT: ${activeCard.title}\n` +
-        videoEditContext +
-        (activeCard.researchNotes
-          ? `Saved Research:\n${activeCard.researchNotes.slice(0, 1400)}\n`
-          : "") +
-        (activeCard.script
-          ? `Confirmed Script:\n${activeCard.script.slice(0, 1400)}\n`
-          : "")
+      ? `\n\n---\n# CURRENT PROJECT: ${activeCard.title}\n${describe(activeCard)}`
+      : named.map((card) => `\n\n---\n# PROJECT ${creatorName.toUpperCase()} NAMED: ${card.title}\n${describe(card)}`).join("");
+
+    const wantsPipeline = /\b(other projects|projects|pipeline|studio overview)\b/i.test(userPrompt);
+    const otherProjects = general || wantsPipeline
+      ? freshDb.cards
+          .filter((c) => c.id !== activeCardId)
+          .slice(0, general ? 15 : 8)
+          .map((c) => `- ${c.title} (${c.renderedVideoPath ? "rough cut ready" : c.script?.trim() ? "script confirmed" : c.stage})`)
+      : [];
+    const studioPipelineContext = otherProjects.length
+      ? `\n\n---\n# ${general ? "PROJECTS" : "OTHER ACTIVE PROJECTS"} IN ${studioName.toUpperCase()}\n${otherProjects.join("\n")}\n` +
+        (general ? "Titles only. If one matters here, ask about it by name rather than guessing what is in it.\n" : "")
       : "";
+
+    const recentAsk = projectHistory.filter((m) => m.sender === "user").slice(-2).map((m) => m.content.slice(0, 300));
+    const memories = selectMemories(freshDb.memories ?? [], {
+      threadId: activeCardId,
+      role: routedTo,
+      query: [userPrompt, ...recentAsk].join(" "),
+      budget: Math.min(2500, Math.floor(budget.prompt * 0.12)),
+      alsoProjects: named.map((card) => card.id),
+    });
 
     let liveDataContext = "";
-    const wantsOutsideResearch =
-      routedTo === "researcher" ||
-      /\b(research|similar videos|find videos|outliers|competitor|trending|viral|performed really well|done good|done well|other creators?)\b/i.test(
-        userPrompt
-      );
-    if (wantsOutsideResearch) {
+    if (routedTo === "researcher" || OUTSIDE_RESEARCH.test(userPrompt)) {
       liveDataContext = await fetchFreshYouTubeResearch(userPrompt);
     }
 
@@ -316,8 +351,8 @@ export async function runAgentTurn(
           cardId: activeCardId,
           prompt: userPrompt,
           attached: files,
-          history: freshDb.messages.filter((m) => m.cardId === activeCardId && m.id !== userMessage.id),
-          provider: freshDb.settings.roleModels[routedTo].provider,
+          history: projectHistory,
+          provider,
         })
       : { context: "", imagePaths: [] as string[], documents: undefined };
 
@@ -342,7 +377,36 @@ export async function runAgentTurn(
       projectHistory.filter((m) => m.sender === "user").map((m) => m.content)
     );
 
-    const systemPrompt = `Current Date: ${todayStr}\n\n${persona}${strategy ? strategyGuidance : ""}${brainContext}${memoryContext(freshDb.memories ?? [])}${projectContext}${studioPipelineContext}${historyContext}${liveDataContext}${inspectedVideoContext}${socialContext}${turnFiles.context}`;
+    // The part that stays the same between turns goes first, so a provider can cache it.
+    const stableSystem =
+      readPersona(routedTo) +
+      (routedTo === "chief" || strategy ? strategyGuidance : "") +
+      honestyGuidance +
+      buildScopedBrainContext(routedTo);
+    const live = liveDataContext + inspectedVideoContext + socialContext;
+    const today = `\n\nToday is ${new Date().toISOString().slice(0, 10)}. You are talking with ${creatorName}.` +
+      (general ? " This is your ongoing general conversation. It belongs to no project, and nothing is produced from here." : "");
+    const sections: Record<string, number> = {
+      instructions: estimateTokens(stableSystem + today),
+      memory: estimateTokens(memories.context),
+      project: estimateTokens(projectContext + studioPipelineContext),
+      live: estimateTokens(live),
+      files: estimateTokens(turnFiles.context + (turnFiles.documents ?? "")),
+      message: estimateTokens(userPrompt),
+    };
+    const spent = Object.values(sections).reduce((a, b) => a + b, 0);
+    const summary = freshDb.summaries?.find((s) => s.threadId === activeCardId);
+    const history = selectHistory(projectHistory, {
+      prompt: userPrompt,
+      creator: creatorName,
+      budget: Math.max(1000, Math.min(budget.history, budget.prompt - spent)),
+      summary,
+    });
+    sections.conversation = history.turns.reduce((sum, t) => sum + estimateTokens(t.content), 0);
+    sections.earlier = estimateTokens(history.earlier);
+
+    const systemPrompt = stableSystem + today + memories.context + projectContext + studioPipelineContext +
+      history.earlier + live + turnFiles.context;
 
     let llmResult;
     try {
@@ -350,6 +414,8 @@ export async function runAgentTurn(
         agent: routedTo,
         strategy,
         systemPrompt,
+        stableSystem,
+        history: history.turns,
         userPrompt,
         imagePaths: imagePaths.length > 0 ? imagePaths : undefined,
         documents: turnFiles.documents,
@@ -388,12 +454,33 @@ export async function runAgentTurn(
       tokensIn: llmResult.tokensIn,
       tokensOut: llmResult.tokensOut,
       cachedTokens: llmResult.cachedTokens,
+      context: {
+        provider: llmResult.provider,
+        model,
+        ...(llmResult.answeredBy ? { answeredBy: llmResult.answeredBy } : {}),
+        ...(llmResult.effort ? { effort: llmResult.effort } : {}),
+        window: budget.window,
+        budget: budget.prompt,
+        sections,
+        history: history.stats,
+        memories: {
+          used: memories.used.map((n) => n.id),
+          otherScopes: memories.otherScopes,
+          noRoom: memories.noRoom,
+        },
+        summaryPoints: history.summaryPoints,
+        excerpted,
+        ...(llmResult.stoppedEarly ? { stoppedEarly: true } : {}),
+        ms: Date.now() - started,
+      } satisfies TurnDiagnostics,
       createdAt: new Date().toISOString(),
     };
 
     const updatedDb = readDb();
     updatedDb.messages.push(replyMessage);
     writeDb(updatedDb);
+    // Not awaited: the reply is ready, and the summary is for later turns.
+    if (activeCardId) void refreshSummary(activeCardId, history.older);
 
     return {
       userMessage,

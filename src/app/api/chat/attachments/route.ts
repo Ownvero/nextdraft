@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { MAX_ATTACHMENT_BYTES, attachmentTypeError } from "@/lib/attachment-types";
 import { AttachmentError, deleteAttachment, imagePath, saveAttachment } from "@/lib/attachments";
 import { readDb } from "@/lib/store";
+import { STRATEGY_THREAD } from "@/lib/threads";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
   try {
     const { searchParams } = req.nextUrl;
     const cardId = searchParams.get("cardId") || "";
-    if (!readDb().cards.some((card) => card.id === cardId)) throw new AttachmentError("Project not found", 404);
+    if (cardId !== STRATEGY_THREAD && !readDb().cards.some((card) => card.id === cardId)) throw new AttachmentError("Project not found", 404);
     const picked = searchParams.get("source") === "picker"
       ? readPicked(((await req.json().catch(() => ({}))) as { path?: unknown }).path)
       : { name: searchParams.get("filename") || "", bytes: await readBody(req) };

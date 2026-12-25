@@ -160,6 +160,8 @@ function normalizeDb(parsed: Partial<DatabaseState>): DatabaseState {
   return {
     memories: parsed.memories ?? [],
     dismissedSuggestions: parsed.dismissedSuggestions ?? [],
+    summaries: parsed.summaries ?? [],
+    editingBriefs: parsed.editingBriefs ?? [],
     cards: parsed.cards ?? [],
     leads: parsed.leads ?? [],
     messages: parsed.messages ?? [],

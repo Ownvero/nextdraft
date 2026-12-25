@@ -13,6 +13,7 @@ import { redactVideoJob } from "@/lib/redact";
 import { resolveSafeFile, UnsafePathError } from "@/lib/safe-paths";
 import { scrubCurrentSecrets } from "@/lib/server-redact";
 import { readDb, writeDb } from "@/lib/store";
+import { STRATEGY_THREAD } from "@/lib/threads";
 import {
   retryAutonomousVideoJob,
   reviseAutonomousVideoJob,
@@ -55,7 +56,8 @@ export async function POST(req: NextRequest) {
     }
 
     const db = readDb();
-    if (body.cardId !== undefined && !db.cards.some((card) => card.id === body.cardId)) {
+    const general = body.cardId === STRATEGY_THREAD;
+    if (body.cardId !== undefined && !general && !db.cards.some((card) => card.id === body.cardId)) {
       return NextResponse.json({ error: "Project not found" }, { status: 404 });
     }
     const inlineUrl = extractSocialVideoUrl(prompt);
@@ -64,12 +66,16 @@ export async function POST(req: NextRequest) {
     const projectJob = body.cardId
       ? db.videoJobs.find((j) => j.cardId === body.cardId)
       : undefined;
-    const strategyMode = body.strategyMode === true;
+    const strategyMode = general || body.strategyMode === true;
+    if (general && (body.attachments?.footagePaths?.length || body.attachments?.referenceUrl || body.attachments?.referencePath)) {
+      return NextResponse.json({error: "Footage belongs to a project. Start one from this conversation, then attach it there."}, {status: 400});
+    }
     if (strategyMode && (body.attachments?.footagePaths?.length || body.attachments?.referenceUrl || body.attachments?.referencePath)) {
       return NextResponse.json({error: "Switch to Director to send footage or an editing reference."}, {status: 400});
     }
     const intent = routeProjectChat({
       strategyMode,
+      general,
       prompt,
       role: body.role,
       hasProjectVideo: Boolean(projectJob),
@@ -144,13 +150,12 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const cardId = searchParams.get("cardId");
+  // Without a conversation to clear, this once wiped every project's history.
+  if (!cardId) return NextResponse.json({ error: "Choose which conversation to clear." }, { status: 400 });
   const db = readDb();
-  if (cardId) {
-    db.messages = db.messages.filter((m) => m.cardId !== cardId);
-  } else {
-    db.messages = db.messages.slice(0, 1);
-  }
+  db.messages = db.messages.filter((m) => m.cardId !== cardId);
+  db.summaries = db.summaries?.filter((s) => s.threadId !== cardId);
   writeDb(db);
-  if (cardId) deleteProjectAttachments(cardId);
+  deleteProjectAttachments(cardId);
   return NextResponse.json({ ok: true });
 }

@@ -106,6 +106,46 @@ describe.skipIf(process.platform === "win32")("Cutter video worker", () => {
     }));
   });
 
+  it("gives each revision every earlier request, the script and only the notes Cutter may use", async () => {
+    editor("codex-cli", "default");
+    const at = "2026-12-01T00:00:00Z";
+    db.cards = [{ id: "card", title: "Clinic", script: "OPEN on the paper form.", strategyBrief: { text: "Show the tedium.", createdAt: at } }] as never;
+    db.memories = [
+      { id: "a", text: "White captions, sentence case", scope: "global", updatedAt: at },
+      { id: "b", text: "Hold the last shot", scope: "agent", agent: "editor", updatedAt: at },
+      { id: "c", text: "Another client pays £900", scope: "project", cardId: "elsewhere", updatedAt: at },
+      { id: "d", text: "Yellow captions", replacedBy: "a", updatedAt: at },
+    ];
+    const finish = async (status: "completed" | "failed") => {
+      const { version } = db.videoJobs[0];
+      const workDir = mocked.spawn.mock.calls.at(-1)![2].cwd as string;
+      if (status === "completed") fs.writeFileSync(path.join(workDir, version === 1 ? "final.mp4" : `final_v${version}.mp4`), Buffer.alloc(11_000));
+      child.emit("close", status === "completed" ? 0 : 1);
+      await vi.waitFor(() => expect(db.videoJobs[0].status).toBe(status));
+      child = childProcess();
+      mocked.spawn.mockReturnValue(child);
+    };
+    const lastPrompt = () => JSON.stringify(mocked.spawn.mock.calls.at(-1)?.[1]);
+
+    const { job } = await startAutonomousVideoJob({ prompt: "Cut the teardown.", cardId: "card" });
+    await vi.waitFor(() => expect(mocked.spawn).toHaveBeenCalledTimes(1));
+    for (const text of ["White captions", "Hold the last shot", "Show the tedium", "paper form"]) expect(lastPrompt()).toContain(text);
+    expect(lastPrompt()).not.toMatch(/£900|Yellow/);
+    await finish("completed");
+    reviseAutonomousVideoJob(job.id, "Remove the pause at 0:12");
+    await vi.waitFor(() => expect(mocked.spawn).toHaveBeenCalledTimes(2));
+    await finish("completed");
+    reviseAutonomousVideoJob(job.id, "Lower the music");
+    await vi.waitFor(() => expect(mocked.spawn).toHaveBeenCalledTimes(3));
+    for (const text of ["Cut the teardown", "Remove the pause at 0:12", "Lower the music"]) expect(lastPrompt()).toContain(text);
+    await finish("failed");
+    // Trying the same change again is not a new request.
+    await retryAutonomousVideoJob(job.id);
+    await vi.waitFor(() => expect(mocked.spawn).toHaveBeenCalledTimes(4));
+    expect(lastPrompt()).toContain("Remove the pause at 0:12");
+    expect(db.videoJobs[0].revisions?.map((r) => r.request)).toEqual(["Remove the pause at 0:12", "Lower the music"]);
+  });
+
   it("retains an explicit output resolution when retrying and accepts a new one for revisions", async () => {
     editor("codex-cli", "default");
     const { job } = await startAutonomousVideoJob({ prompt: "Film shot in 720p. Export in 1080p.", cardId: "card" });

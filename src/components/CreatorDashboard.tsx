@@ -3,8 +3,13 @@
 import React, { useEffect, useRef, useState } from "react";
 import studioPackage from "../../package.json";
 import { UPDATE_GUIDE_URL, updateStatusMessage, type UpdateInfo } from "@/lib/update-status";
-import { MemoryDialog, MemoryPanel, type MemoryDraft } from "./CreatorMemories";
-import type { CreatorMemory } from "@/lib/types";
+import { MemoryDialog, MemoryPanel, MemorySuggestion, type MemoryDraft } from "./CreatorMemories";
+import type { CreatorMemory, ThreadSummary } from "@/lib/types";
+import DirectorChat from "./DirectorChat";
+import TurnDetails from "./TurnDetails";
+import { renderFormattedText } from "./markdown";
+import { memoryDraft as draftFrom } from "@/lib/creator-memory";
+import { STRATEGY_THREAD } from "@/lib/threads";
 import { BrandLogo, BrandMark } from "./BrandLogo";
 import {
   Bell,
@@ -17,6 +22,7 @@ import {
   Flame,
   FolderOpen,
   LayoutDashboard,
+  MessageCircle,
   Link2,
   Mail,
   Moon,
@@ -70,6 +76,7 @@ import type {
 } from "@/lib/types";
 
 type UtilityView =
+  | "talk"
   | "home"
   | "project"
   | "publish"
@@ -92,6 +99,7 @@ interface DashboardState {
   monthSpendUsd: number;
   settings: SettingsConfig;
   memories?: CreatorMemory[];
+  summaries?: ThreadSummary[];
   dismissedSuggestions?: string[];
   brainFiles: BrainFile[];
   skillFiles?: BrainFile[];
@@ -143,8 +151,9 @@ const PROVIDER_MODELS: Record<
     { value: "gemini-2.5-pro", label: "Gemini 2.5 Pro" },
   ],
   anthropic: [
-    { value: "claude-sonnet-4-20250514", label: "Claude Sonnet 4" },
-    { value: "claude-3-5-haiku-latest", label: "Claude 3.5 Haiku (Cheap)" },
+    { value: "claude-opus-5-6", label: "Claude Opus 5.6 (Strongest)" },
+    { value: "claude-sonnet-5-6", label: "Claude Sonnet 5.6" },
+    { value: "claude-haiku-5-5", label: "Claude Haiku 5.5 (Cheap)" },
   ],
   openai: [
     { value: "gpt-4o", label: "GPT-4o" },
@@ -157,90 +166,6 @@ const PROVIDER_MODELS: Record<
   ],
   demo: [{ value: "demo-mode", label: "Demo Preview ($0)" }],
 };
-
-function renderInlineMarkdown(text: string): React.ReactNode {
-  const parts = text.split(
-    /(\[[^\]]+\]\(https?:\/\/[^)]+\)|\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`)/g
-  );
-  return parts.map((part, i) => {
-    const linkMatch = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
-    if (linkMatch) {
-      return (
-        <a
-          key={i}
-          href={linkMatch[2]}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-primary underline decoration-white/30 underline-offset-2 hover:text-primary"
-        >
-          {linkMatch[1]}
-        </a>
-      );
-    }
-    if (part.startsWith("**") && part.endsWith("**")) {
-      return (
-        <strong key={i} className="font-semibold text-primary">
-          {part.slice(2, -2)}
-        </strong>
-      );
-    }
-    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
-      return (
-        <em key={i} className="italic text-primary">
-          {part.slice(1, -1)}
-        </em>
-      );
-    }
-    if (part.startsWith("`") && part.endsWith("`")) {
-      return (
-        <code
-          key={i}
-          className="rounded bg-[var(--color-background-muted)] px-1.5 py-0.5 font-mono text-xs text-primary"
-        >
-          {part.slice(1, -1)}
-        </code>
-      );
-    }
-    return <React.Fragment key={i}>{part}</React.Fragment>;
-  });
-}
-
-function renderFormattedText(text: string): React.ReactNode {
-  return text.split("\n").map((line, lineIdx) => {
-    const trimmed = line.trim();
-    if (trimmed === "") return <div key={lineIdx} className="h-2" />;
-    if (trimmed.startsWith("### ")) {
-      return (
-        <h3 key={lineIdx} className="mt-2 text-sm font-semibold text-primary">
-          {renderInlineMarkdown(trimmed.slice(4))}
-        </h3>
-      );
-    }
-    if (trimmed.startsWith("## ")) {
-      return (
-        <h2 key={lineIdx} className="mt-2 text-sm font-bold text-primary">
-          {renderInlineMarkdown(trimmed.slice(3))}
-        </h2>
-      );
-    }
-    if (trimmed.startsWith("# ")) {
-      return (
-        <h1 key={lineIdx} className="mt-1 text-base font-bold text-primary">
-          {renderInlineMarkdown(trimmed.slice(2))}
-        </h1>
-      );
-    }
-    if (trimmed.startsWith("- ") || trimmed.startsWith("* ")) {
-      return (
-        <div key={lineIdx} className="flex gap-2 pl-1">
-          <span className="text-primary">•</span>
-          <span className="flex-1">{renderInlineMarkdown(trimmed.slice(2))}</span>
-        </div>
-      );
-    }
-    return <div key={lineIdx}>{renderInlineMarkdown(line)}</div>;
-  });
-}
 
 function extractCleanScript(raw: string): string {
   const text = raw.trim();
@@ -300,7 +225,7 @@ function formatDuration(sec?: number): string {
 
 export default function CreatorDashboard() {
   const [data, setData] = useState<DashboardState | null>(null);
-  const [view, setView] = useState<UtilityView>("home");
+  const [view, setView] = useState<UtilityView>("talk");
   const [activeCardId, setActiveCardId] = useState<string>("");
   const [deliverableTab, setDeliverableTab] = useState<DeliverableTab>("roughcut");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -309,6 +234,23 @@ export default function CreatorDashboard() {
   // Director prompt + attachments
   const [memoryDraft, setMemoryDraft] = useState<MemoryDraft | null>(null);
   const [strategyProjects, setStrategyProjects] = useState<Record<string, boolean>>({});
+  // Reopen where the creator left off, with each project still in the mode they chose.
+  const restored = useRef(false);
+  useEffect(() => {
+    try {
+      const seen = JSON.parse(window.localStorage.getItem("nextdraft-place") ?? "{}");
+      if (["talk", "home", "project"].includes(seen.view)) setView(seen.view);
+      if (typeof seen.cardId === "string") setActiveCardId(seen.cardId);
+      if (seen.strategy && typeof seen.strategy === "object") setStrategyProjects(seen.strategy);
+    } catch {}
+    restored.current = true;
+  }, []);
+  useEffect(() => {
+    if (!restored.current || !data) return;
+    try {
+      window.localStorage.setItem("nextdraft-place", JSON.stringify({ view, cardId: activeCardId, strategy: strategyProjects }));
+    } catch {}
+  }, [view, activeCardId, strategyProjects, data]);
   const [prompt, setPrompt] = useState("");
   const [sending, setSending] = useState(false);
   const [workingPersona, setWorkingPersona] = useState<StudioPersona | null>(null);
@@ -1017,6 +959,20 @@ export default function CreatorDashboard() {
     }
   };
 
+  /** For when Director answered something that was meant as an edit. */
+  const handleSendToCutter = async (text: string) => {
+    if (!activeCard || !projectJob) return;
+    if (!window.confirm(`Start a new cut with this change?\n\n${text.slice(0, 400)}`)) return;
+    const res = await fetch("/api/video-jobs", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "revise", jobId: projectJob.id, cardId: activeCard.id, prompt: text, postToChat: true }),
+    });
+    const body = await res.json().catch(() => ({}));
+    showToast(res.ok ? "Cutter started the change" : body.error || "Could not start the change");
+    await fetchState();
+  };
+
   const handleRetryCutter = async (job: VideoJob) => {
     setRetryingCutter(true);
     try {
@@ -1303,7 +1259,7 @@ export default function CreatorDashboard() {
 
   return (
     <div className="flex h-screen flex-col overflow-hidden surface-app">
-      {memoryDraft && <MemoryDialog draft={memoryDraft} close={()=>setMemoryDraft(null)} refresh={fetchState}/>}
+      {memoryDraft && <MemoryDialog draft={memoryDraft} notes={data.memories ?? []} cards={data.cards} messages={data.messages} close={()=>setMemoryDraft(null)} refresh={fetchState}/>}
       {/* ULTRA-CLEAN TOP HUD BAR */}
       <header className="hud-top-beam z-20 flex h-14 shrink-0 items-center justify-between bg-[var(--color-background-surface)] px-5 backdrop-blur-md">
         <div className="flex min-w-0 items-center gap-3.5">
@@ -1358,7 +1314,9 @@ export default function CreatorDashboard() {
             )
           ) : (
             <span className="text-xs font-medium capitalize text-primary">
-              {view === "home"
+              {view === "talk"
+                ? "Director"
+                : view === "home"
                 ? "Dashboard"
                 : view === "brain"
                 ? "Brain & Skills"
@@ -1433,6 +1391,18 @@ export default function CreatorDashboard() {
       <div className="flex flex-1 overflow-hidden">
         {/* LEFT SIDEBAR = PROJECTS ONLY (No duplicate agents!) */}
         <aside className="flex w-60 shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-background-surface)] px-3 py-4">
+          <button
+            type="button"
+            onClick={() => setView("talk")}
+            className={`mb-1 flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-xs font-semibold transition ${
+              view === "talk"
+                ? "hud-panel-active text-primary"
+                : "border border-transparent text-primary hover:bg-[var(--color-overlay-hover)] hover:text-primary"
+            }`}
+          >
+            <MessageCircle className="h-4 w-4 text-[var(--color-text-warning)]" />
+            <span>{getAgentName("chief")}</span>
+          </button>
           <button
             type="button"
             onClick={() => setView("home")}
@@ -1567,6 +1537,26 @@ export default function CreatorDashboard() {
 
         {/* MAIN WORKSPACE */}
         <main className="flex-1 overflow-hidden">
+          {view === "talk" && (
+            <div className="h-full p-5">
+              <DirectorChat
+                messages={data.messages.filter((m) => m.cardId === STRATEGY_THREAD)}
+                notes={data.memories ?? []}
+                dismissed={data.dismissedSuggestions ?? []}
+                working={Boolean(data.activeChats?.[STRATEGY_THREAD])}
+                describeAgent={(role) => ({ name: getAgentName(role), persona: AGENT_META[role].persona })}
+                editMemory={setMemoryDraft}
+                openMemory={() => setView("brain")}
+                refresh={fetchState}
+                onProject={(card) => {
+                  setActiveCardId(card.id);
+                  setDeliverableTab("roughcut");
+                  setView("project");
+                  showToast(`Started ${card.title}`);
+                }}
+              />
+            </div>
+          )}
           {view === "home" && (
             <HomeDashboard
               profile={
@@ -1735,7 +1725,7 @@ export default function CreatorDashboard() {
                       })}
                     </div>
                     {strategyMode && <span className="text-[11px] text-secondary">Discuss ideas without starting an edit.</span>}
-                    <button type="button" className="ml-auto inline-flex items-center gap-1 text-[11px] text-secondary hover:text-primary" onClick={()=>setView("brain")}><Brain size={13}/> Memory · {data.memories?.length ?? 0}</button>
+                    <button type="button" className="ml-auto inline-flex items-center gap-1 text-[11px] text-secondary hover:text-primary" onClick={()=>setView("brain")}><Brain size={13}/> Memory · {data.memories?.filter((n) => !n.replacedBy).length ?? 0}</button>
                   </div>
                   <div className="flex-1 space-y-4 overflow-y-auto p-4">
                     {projectMessages.length === 0 ? (
@@ -1891,11 +1881,25 @@ export default function CreatorDashboard() {
                                 );
                               })()}
                             </div>
+                            {isUser && m.cardId && !m.id.startsWith("optimistic-") && (
+                              <MemorySuggestion message={m} notes={data.memories ?? []} dismissed={data.dismissedSuggestions ?? []} edit={setMemoryDraft} refresh={fetchState}/>
+                            )}
                             {!msgJob && m.content.trim() && !m.id.startsWith("optimistic-") && (
-                              <button type="button" className="mt-1 inline-flex items-center gap-1 px-1 text-[10px] text-secondary hover:text-primary"
-                                onClick={() => setMemoryDraft(data.memories?.find(n => n.sourceId === m.id) ?? {sourceId: m.id, text: m.content})}>
+                              <div className="mt-1 flex flex-wrap items-start gap-3 px-1">
+                              <button type="button" className="inline-flex items-center gap-1 text-[10px] text-secondary hover:text-primary"
+                                onClick={() => setMemoryDraft(data.memories?.find(n => n.sourceId === m.id) ?? draftFrom(m.content, m))}>
                                 <Brain size={11}/>{data.memories?.some(n => n.sourceId === m.id) ? "Edit memory" : "Remember"}
                               </button>
+                              {isUser && !strategyMode && projectJob?.outputVideoPath && !cutterRunning &&
+                                m.id === projectMessages.findLast((x) => x.sender === "user")?.id && (
+                                <button type="button" className="inline-flex items-center gap-1 text-[10px] text-secondary hover:text-primary"
+                                  disabled={sending}
+                                  onClick={() => handleSendToCutter(m.content)}>
+                                  <Film size={11}/>Send to Cutter as a change
+                                </button>
+                              )}
+                              <TurnDetails message={m}/>
+                              </div>
                             )}
                           </div>
                         );
@@ -2499,7 +2503,8 @@ export default function CreatorDashboard() {
           {view === "brain" && (
             <div className="h-full overflow-y-auto p-5">
               <MemoryPanel notes={data.memories ?? []} messages={data.messages} dismissed={data.dismissedSuggestions ?? []}
-                edit={setMemoryDraft} refresh={fetchState}/>
+                cards={data.cards} summaries={data.summaries ?? []}
+                edit={setMemoryDraft} refresh={fetchState} onToast={showToast}/>
               <div className="mx-auto grid max-w-5xl grid-cols-1 gap-5 md:grid-cols-4">
                 <div className="space-y-4">
                   <Button
@@ -2946,19 +2951,7 @@ export default function CreatorDashboard() {
                           <option value="demo">Demo Mode</option>
                         </select>
                         <select
-                          value={
-                            settingsDraft.roleModels[role].provider === "codex-cli" ||
-                            providerModels[
-                              settingsDraft.roleModels[role].provider
-                            ]?.some(
-                              (m) =>
-                                m.value === settingsDraft.roleModels[role].model
-                            )
-                              ? settingsDraft.roleModels[role].model
-                              : providerModels[
-                                  settingsDraft.roleModels[role].provider
-                                ]?.[0]?.value ?? "default"
-                          }
+                          value={settingsDraft.roleModels[role].model}
                           onChange={(e) =>
                             setSettingsDraft({
                               ...settingsDraft,
@@ -2973,8 +2966,7 @@ export default function CreatorDashboard() {
                           }
                           className="rounded-lg border border-[var(--color-border)] bg-[var(--color-background-surface)] px-2.5 py-1.5 text-xs text-primary sm:col-span-4"
                         >
-                          {settingsDraft.roleModels[role].provider === "codex-cli" &&
-                            !providerModels["codex-cli"].some(
+                          {!(providerModels[settingsDraft.roleModels[role].provider] ?? []).some(
                               (m) => m.value === settingsDraft.roleModels[role].model
                             ) && (
                               <option value={settingsDraft.roleModels[role].model}>

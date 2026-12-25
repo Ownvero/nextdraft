@@ -4,11 +4,13 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { NextRequest, NextResponse } from "next/server";
 import {
+  bangOnProKind,
   exportVideoProject,
   findBangOnProAppPath,
   isBangOnProInstalled,
   type ProjectExportFormat,
 } from "@/lib/project-export";
+import { approvedBrief, HandoffError } from "@/lib/handoff";
 import { scrubCurrentSecrets } from "@/lib/server-redact";
 import { readDb, updateDb } from "@/lib/store";
 import { UnsafePathError, resolveSafeFile } from "@/lib/safe-paths";
@@ -20,6 +22,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   return NextResponse.json({
     bangOnInstalled: isBangOnProInstalled(),
+    bangOnKind: bangOnProKind(findBangOnProAppPath()),
     platform: process.platform,
   });
 }
@@ -33,14 +36,21 @@ export async function POST(req: NextRequest) {
       videoPath?: string;
       title?: string;
       openInApp?: boolean;
+      /** An editing brief the creator approved. */
+      briefId?: string;
     };
 
     const format = body.format;
-    if (format !== "premiere" && format !== "davinci" && format !== "bangon") {
+    if (format !== "premiere" && format !== "davinci" && format !== "bangon" && format !== "filmcraft") {
       return NextResponse.json(
-        { error: 'format must be "premiere", "davinci", or "bangon"' },
+        { error: 'format must be "premiere", "davinci", "bangon", or "filmcraft"' },
         { status: 400 }
       );
+    }
+
+    const brief = body.briefId || format === "filmcraft" ? await approvedBrief(body.briefId) : undefined;
+    if (brief && (brief.cut.jobId !== body.jobId || body.videoPath)) {
+      return NextResponse.json({ error: "This editing brief belongs to a different cut." }, { status: 409 });
     }
 
     const db = readDb();
@@ -117,6 +127,7 @@ export async function POST(req: NextRequest) {
       workDir: job?.workDir,
       script: card?.script,
       summary: job?.summary,
+      brief,
     });
 
     if (card) {
@@ -140,12 +151,16 @@ export async function POST(req: NextRequest) {
     const bangOnInstalled = bangOnAppPath !== null;
     let openedInApp = false;
 
-    if (body.openInApp && format === "bangon" && bangOnAppPath) {
+    const kind = bangOnProKind(bangOnAppPath);
+    if (body.openInApp && bangOnAppPath && (format === "bangon" ? kind === "legacy" : format === "filmcraft" && kind === "filmcraft")) {
       try {
-        const targetToOpen = result.filePath;
-        await execFileAsync("open", ["-a", bangOnAppPath, targetToOpen], {
-          timeout: 10_000,
-        });
+        if (format === "filmcraft") {
+          // The app opens its own projects. A timeline comes in through File > Import, so show the file as well.
+          await execFileAsync("open", ["-R", result.filePath], { timeout: 10_000 });
+          await execFileAsync("open", ["-a", bangOnAppPath], { timeout: 10_000 });
+        } else {
+          await execFileAsync("open", ["-a", bangOnAppPath, result.filePath], { timeout: 10_000 });
+        }
         openedInApp = true;
       } catch {
         openedInApp = false;
@@ -156,11 +171,15 @@ export async function POST(req: NextRequest) {
       ok: true,
       ...result,
       bangOnInstalled,
+      bangOnKind: kind,
       openedInApp,
     });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Could not export video project";
-    return NextResponse.json({ error: scrubCurrentSecrets(message) }, { status: 500 });
+    return NextResponse.json(
+      { error: scrubCurrentSecrets(message) },
+      { status: err instanceof HandoffError ? err.status : 500 }
+    );
   }
 }

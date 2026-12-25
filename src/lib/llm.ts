@@ -4,7 +4,9 @@ import path from "node:path";
 import type { AgentRole, ProviderId, SettingsConfig } from "./types";
 import { createSecretScrubber } from "./redact";
 import { signalProcessGroup, stopProcessGroup } from "./cli-process-group";
-import { childEnv, spawnTool, TOOL_DIRS } from "./platform";
+import { childEnv, execTool, spawnTool, TOOL_DIRS } from "./platform";
+import { contextBudget, estimateTokens } from "./context-budget";
+import type { Turn } from "./conversation";
 import { getTodaySpendUsd, makeId, readDb, writeDb } from "./store";
 
 
@@ -95,6 +97,10 @@ export interface LlmCallOptions {
   systemPrompt: string;
   userPrompt: string;
   strategy?: boolean;
+  /** Earlier turns of the conversation, oldest first. */
+  history?: Turn[];
+  /** The leading part of systemPrompt that stays the same between turns, so a provider can cache it. */
+  stableSystem?: string;
   maxTokens?: number;
   imagePaths?: string[];
   /** Text of attached documents. Too long for a command line, so CLIs get it another way. */
@@ -111,13 +117,29 @@ export interface LlmCallResult {
   tokensOut: number;
   cachedTokens: number;
   costUsd: number;
+  /** The exact model that replied, when the provider says. */
+  answeredBy?: string;
+  effort?: string;
+  /** The reply hit its length limit. */
+  stoppedEarly?: boolean;
 }
+
+type Effort = "low" | "medium" | "high";
+
+// Anthropic no longer serves these. A saved setting keeps working on the current model of the same family.
+const RETIRED_MODELS: Record<string, string> = {
+  "claude-sonnet-4-20250514": "claude-sonnet-5-6",
+  "claude-3-5-haiku-latest": "claude-haiku-5-5",
+  "claude-3-5-haiku-20241022": "claude-haiku-5-5",
+};
 
 // Approximate USD per 1M tokens (input / output)
 const MODEL_PRICING: Record<string, { inPerM: number; outPerM: number }> = {
-  "claude-sonnet-4-20250514": { inPerM: 3.0, outPerM: 15.0 },
+  "claude-opus-5-6": { inPerM: 4.0, outPerM: 20.0 },
+  "claude-sonnet-5-6": { inPerM: 2.0, outPerM: 10.0 },
+  // The rate for prompts over 100K tokens is higher. NextDraft never sends that much.
+  "claude-haiku-5-5": { inPerM: 0.1, outPerM: 0.5 },
   "anthropic/claude-sonnet-4": { inPerM: 3.0, outPerM: 15.0 },
-  "claude-3-5-haiku-latest": { inPerM: 0.8, outPerM: 4.0 },
   "anthropic/claude-3.5-haiku": { inPerM: 0.8, outPerM: 4.0 },
   "gpt-4o": { inPerM: 2.5, outPerM: 10.0 },
   "openai/gpt-4o": { inPerM: 2.5, outPerM: 10.0 },
@@ -185,7 +207,7 @@ export async function callLlm(opts: LlmCallOptions): Promise<LlmCallResult> {
   const roleConfig = settings.roleModels[opts.agent];
   const provider = roleConfig.provider;
   const model = roleConfig.model;
-  const maxTokens = opts.maxTokens ?? 1200;
+  const maxTokens = opts.maxTokens ?? contextBudget(provider).reply;
 
   // Enforce daily budget cap for paid providers
   const isFreeOrSubscription =
@@ -216,6 +238,7 @@ export async function callLlm(opts: LlmCallOptions): Promise<LlmCallResult> {
     ...result,
     text: scrub(result.text),
     model: scrub(result.model),
+    ...(result.answeredBy ? { answeredBy: scrub(result.answeredBy) } : {}),
   };
 
   // Log cost to local store
@@ -250,40 +273,42 @@ async function callProvider(
     return callClaudeCli(
       model,
       opts.systemPrompt,
-      opts.userPrompt,
+      withTranscript(opts),
       opts.imagePaths,
       opts.documents,
-      opts.hasAttachedFiles
+      opts.hasAttachedFiles,
+      opts.history ? (opts.strategy ? "high" : "medium") : undefined
     );
   }
   if (provider === "codex-cli") {
     return callCodexCli(
       model,
       opts.systemPrompt,
-      opts.userPrompt,
+      withTranscript(opts),
       opts.imagePaths,
       opts.documents,
       opts.hasAttachedFiles,
-      opts.strategy
+      opts.strategy ? "high" : opts.history ? "medium" : "low"
     );
   }
   if (provider === "antigravity-cli") {
     return callAntigravityCli(
       model,
       opts.systemPrompt,
-      opts.userPrompt,
+      withTranscript(opts),
       opts.imagePaths,
       opts.documents
     );
   }
   const userPrompt = opts.documents ? `${opts.userPrompt}\n\n${opts.documents}` : opts.userPrompt;
+  const turns = alternate([...(opts.history ?? []), { role: "user", content: userPrompt }]);
   if (provider === "ollama") {
     return callOllama(
       settings.ollamaBaseUrl || "http://localhost:11434",
       model,
       opts.systemPrompt,
-      userPrompt,
-      Boolean(opts.documents)
+      turns,
+      opts.history || opts.documents ? maxTokens : undefined
     );
   }
 
@@ -300,11 +325,12 @@ async function callProvider(
   if (provider === "anthropic") {
     return callAnthropic(
       apiKey,
-      model,
+      RETIRED_MODELS[model] ?? model,
       opts.systemPrompt,
-      userPrompt,
+      turns,
       maxTokens,
-      settings.promptCachingEnabled
+      settings.promptCachingEnabled ? opts.stableSystem ?? opts.systemPrompt : undefined,
+      opts.strategy ? "high" : opts.history ? "medium" : "low"
     );
   }
   if (provider === "gemini") {
@@ -312,7 +338,7 @@ async function callProvider(
       apiKey,
       model,
       opts.systemPrompt,
-      userPrompt,
+      turns,
       maxTokens
     );
   }
@@ -328,28 +354,54 @@ async function callProvider(
     apiKey,
     model,
     opts.systemPrompt,
-    userPrompt,
+    turns,
     maxTokens
   );
+}
+
+/** Providers expect the user to speak first and the two sides to take turns. */
+function alternate(turns: Turn[]): Turn[] {
+  const out: Turn[] = [];
+  for (const turn of turns) {
+    if (!turn.content.trim()) continue;
+    const last = out.at(-1);
+    if (last?.role === turn.role) last.content += `\n\n${turn.content}`;
+    else if (!last && turn.role === "assistant") out.push({ role: "user", content: "(The conversation starts here.)" }, { ...turn });
+    else out.push({ ...turn });
+  }
+  return out;
+}
+
+/** The CLIs take one message, so the conversation travels inside it. */
+function withTranscript(opts: LlmCallOptions): string {
+  if (!opts.history?.length) return opts.userPrompt;
+  const said = opts.history
+    .map((turn) => `${turn.role === "user" ? "Creator" : "You"}: ${turn.content}`)
+    .join("\n\n")
+    .replace(/<(\/?)conversation_so_far/gi, "<$1 conversation_so_far");
+  return `<conversation_so_far>\n${said}\n</conversation_so_far>\n\nThe creator now says:\n${opts.userPrompt}`;
 }
 
 async function callAnthropic(
   apiKey: string,
   model: string,
   systemPrompt: string,
-  userPrompt: string,
+  turns: Turn[],
   maxTokens: number,
-  caching: boolean
+  /** The part of the system prompt to cache, or undefined when caching is off. */
+  cached: string | undefined,
+  effort: Effort
 ): Promise<LlmCallResult> {
-  const systemBlock = caching
+  const cacheable = cached && systemPrompt.startsWith(cached) ? cached : undefined;
+  const rest = cacheable ? systemPrompt.slice(cacheable.length) : systemPrompt;
+  const system = cacheable
     ? [
-        {
-          type: "text",
-          text: systemPrompt,
-          cache_control: { type: "ephemeral" },
-        },
+        { type: "text", text: cacheable, cache_control: { type: "ephemeral" } },
+        ...(rest.trim() ? [{ type: "text", text: rest }] : []),
       ]
     : systemPrompt;
+  // These models think before they answer, and thinking counts towards max_tokens.
+  const thinks = /^claude-(?:opus-(?:4-[678]|5)|sonnet-(?:4-6|5)|haiku-5|fable-|mythos-)/.test(model);
 
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
@@ -360,9 +412,10 @@ async function callAnthropic(
     },
     body: JSON.stringify({
       model,
-      max_tokens: maxTokens,
-      system: systemBlock,
-      messages: [{ role: "user", content: userPrompt }],
+      max_tokens: thinks ? maxTokens + 8000 : maxTokens,
+      ...(thinks ? { output_config: { effort } } : {}),
+      system,
+      messages: turns,
     }),
   });
 
@@ -372,10 +425,15 @@ async function callAnthropic(
   }
 
   const data = await res.json();
-  const text = data.content?.[0]?.text ?? "";
-  const tokensIn = data.usage?.input_tokens ?? 0;
-  const tokensOut = data.usage?.output_tokens ?? 0;
+  const text = ((data.content ?? []) as { type?: string; text?: string }[])
+    .filter((block) => typeof block.text === "string" && (!block.type || block.type === "text"))
+    .map((block) => block.text)
+    .join("");
+  if (!text && data.stop_reason === "refusal") throw new Error("Claude declined to answer this message.");
+  // Anthropic reports cached tokens separately from input_tokens.
   const cachedTokens = data.usage?.cache_read_input_tokens ?? 0;
+  const tokensIn = (data.usage?.input_tokens ?? 0) + cachedTokens + (data.usage?.cache_creation_input_tokens ?? 0);
+  const tokensOut = data.usage?.output_tokens ?? 0;
 
   return {
     text,
@@ -385,6 +443,9 @@ async function callAnthropic(
     tokensOut,
     cachedTokens,
     costUsd: estimateCost("anthropic", model, tokensIn, tokensOut, cachedTokens),
+    answeredBy: data.model,
+    ...(thinks ? { effort } : {}),
+    stoppedEarly: data.stop_reason === "max_tokens",
   };
 }
 
@@ -394,7 +455,7 @@ async function callOpenAiCompatible(
   apiKey: string,
   model: string,
   systemPrompt: string,
-  userPrompt: string,
+  turns: Turn[],
   maxTokens: number
 ): Promise<LlmCallResult> {
   const headers: Record<string, string> = {
@@ -412,10 +473,7 @@ async function callOpenAiCompatible(
     body: JSON.stringify({
       model,
       max_tokens: maxTokens,
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
+      messages: [{ role: "system", content: systemPrompt }, ...turns],
     }),
   });
 
@@ -438,6 +496,8 @@ async function callOpenAiCompatible(
     tokensOut,
     cachedTokens,
     costUsd: estimateCost(provider, model, tokensIn, tokensOut, cachedTokens),
+    answeredBy: data.model,
+    stoppedEarly: data.choices?.[0]?.finish_reason === "length",
   };
 }
 
@@ -445,7 +505,7 @@ async function callGemini(
   apiKey: string,
   model: string,
   systemPrompt: string,
-  userPrompt: string,
+  turns: Turn[],
   maxTokens: number
 ): Promise<LlmCallResult> {
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -457,7 +517,10 @@ async function callGemini(
     headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       system_instruction: { parts: [{ text: systemPrompt }] },
-      contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+      contents: turns.map((turn) => ({
+        role: turn.role === "user" ? "user" : "model",
+        parts: [{ text: turn.content }],
+      })),
       generationConfig: { maxOutputTokens: maxTokens },
     }),
   });
@@ -482,6 +545,8 @@ async function callGemini(
     tokensOut,
     cachedTokens,
     costUsd: estimateCost("gemini", model, tokensIn, tokensOut, cachedTokens),
+    answeredBy: data.modelVersion,
+    stoppedEarly: data.candidates?.[0]?.finishReason === "MAX_TOKENS",
   };
 }
 
@@ -489,21 +554,21 @@ async function callOllama(
   baseUrl: string,
   model: string,
   systemPrompt: string,
-  userPrompt: string,
-  longPrompt = false
+  turns: Turn[],
+  /** Set for conversations, which need a window sized to fit. */
+  replyRoom?: number
 ): Promise<LlmCallResult> {
+  // Ollama silently drops the start of a prompt that outgrows its window, and that is where the instructions are.
+  const needed = estimateTokens(systemPrompt) + turns.reduce((sum, t) => sum + estimateTokens(t.content) + 8, 0) + (replyRoom ?? 0);
+  const window = needed <= 8192 ? 8192 : contextBudget("ollama").window;
   const res = await fetch(`${baseUrl.replace(/\/$/, "")}/api/chat`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       model,
       stream: false,
-      // Ollama silently drops the start of a prompt that outgrows its small default window.
-      ...(longPrompt ? { options: { num_ctx: 16_384 } } : {}),
-      messages: [
-        { role: "system", content: systemPrompt },
-        { role: "user", content: userPrompt },
-      ],
+      ...(replyRoom ? { options: { num_ctx: window } } : {}),
+      messages: [{ role: "system", content: systemPrompt }, ...turns],
     }),
   });
 
@@ -521,6 +586,8 @@ async function callOllama(
     tokensOut: data.eval_count ?? 0,
     cachedTokens: 0,
     costUsd: 0,
+    answeredBy: data.model,
+    stoppedEarly: data.done_reason === "length",
   };
 }
 
@@ -532,15 +599,55 @@ function copyImages(workDir: string, imagePaths: string[] = []): string[] {
   });
 }
 
+let claudeTakesEffort: Promise<boolean> | undefined;
+/** Older releases stop at an unknown option, so ask before using a newer one. */
+function supportsEffort(): Promise<boolean> {
+  return (claudeTakesEffort ??= execTool("claude", ["--version"], { env: childEnv(), timeout: 5000, killSignal: "SIGKILL" })
+    .then(({ stdout }) => {
+      const [, major, minor, patch] = stdout.match(/^(\d+)\.(\d+)\.(\d+)\b/)?.map(Number) ?? [];
+      return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 314)));
+    })
+    .catch(() => {
+      claudeTakesEffort = undefined;
+      return false;
+    }));
+}
+
+/** The CLI's JSON result, or its plain text if the format ever changes. */
+function readClaudeResult(stdout: string) {
+  try {
+    const data = JSON.parse(stdout);
+    if (typeof data?.result !== "string") throw new Error("no result");
+    const usage = data.usage ?? {};
+    const cached = usage.cache_read_input_tokens ?? 0;
+    const answered = Object.entries((data.modelUsage ?? {}) as Record<string, { outputTokens?: number }>)
+      .sort(([, a], [, b]) => (b.outputTokens ?? 0) - (a.outputTokens ?? 0))[0]?.[0];
+    return {
+      text: data.result.trim() as string,
+      failed: data.is_error === true,
+      tokensIn: (usage.input_tokens ?? 0) + cached + (usage.cache_creation_input_tokens ?? 0),
+      tokensOut: usage.output_tokens ?? 0,
+      cachedTokens: cached,
+      answeredBy: answered,
+      stoppedEarly: data.stop_reason === "max_tokens",
+    };
+  } catch {
+    return { text: stdout.trim(), failed: false, tokensIn: 0, tokensOut: 0, cachedTokens: 0 };
+  }
+}
+
 async function callClaudeCli(
   model: string,
   systemPrompt: string,
   userPrompt: string,
   imagePaths?: string[],
   documents?: string,
-  hasAttachedFiles = false
+  hasAttachedFiles = false,
+  /** Set for conversations. */
+  wantedEffort?: Effort
 ): Promise<LlmCallResult> {
   let input: string | undefined;
+  const effort = wantedEffort && (await supportsEffort()) ? wantedEffort : undefined;
   const webTools = hasAttachedFiles ? "WebSearch" : "WebSearch,WebFetch";
   const args = (workDir: string) => {
     const localImages = copyImages(workDir, imagePaths);
@@ -549,12 +656,17 @@ async function callClaudeCli(
       : userPrompt;
     // Long project conversations can exceed Windows command-line limits.
     input = documents ? `${augmented}\n\n${documents}` : augmented;
-    const context = `${systemPrompt}\n\n[SPEED & TOOL BUDGET]: Use at most ${Math.max(2, localImages.length + 1)} tool calls, then write your response.`;
+    const limit = Math.max(wantedEffort ? 4 : 2, localImages.length + 1);
+    const context = wantedEffort
+      ? `${systemPrompt}\n\nMost replies need no tools. Search the web only when the answer turns on current facts, and use at most ${limit} tool calls.`
+      : `${systemPrompt}\n\n[SPEED & TOOL BUDGET]: Use at most ${limit} tool calls, then write your response.`;
     const contextFile = path.join(workDir, "context.txt");
     fs.writeFileSync(contextFile, context, { mode: 0o600 });
     const flags = [
-      "-p", "--append-system-prompt-file", contextFile,
-      "--output-format", "text",
+      // A conversation replaces the CLI's own prompt, which is written for a coding agent.
+      "-p", effort ? "--system-prompt-file" : "--append-system-prompt-file", contextFile,
+      "--output-format", "json",
+      ...(effort ? ["--effort", effort] : []),
       "--safe-mode", "--setting-sources", "", "--no-session-persistence",
       "--permission-mode", "dontAsk",
       "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
@@ -576,14 +688,14 @@ async function callClaudeCli(
     model.startsWith("claude-");
   try {
     const { stdout } = await runCliProcess("claude", args, 240_000, undefined, () => input);
+    const { failed, ...reply } = readClaudeResult(stdout);
+    if (failed) throw new Error(reply.text.slice(0, 200) || "Claude could not answer.");
     return {
-      text: stdout.trim(),
+      ...reply,
       provider: "claude-cli",
       model: validClaudeModel ? model : "claude-pro",
-      tokensIn: 0,
-      tokensOut: 0,
-      cachedTokens: 0,
       costUsd: 0,
+      ...(effort ? { effort } : {}),
     };
   } catch (err) {
     const e = err as { code?: string; message?: string };
@@ -605,7 +717,7 @@ async function callCodexCli(
   imagePaths?: string[],
   documents?: string,
   hasAttachedFiles = false,
-  strategy = false
+  effort: Effort = "low"
 ): Promise<LlmCallResult> {
   const combined = `${systemPrompt}\n\n---\nUser request:\n${userPrompt}`;
   const resultFile = "reply.txt";
@@ -624,7 +736,7 @@ async function callCodexCli(
       "-c", `permissions.chat.filesystem={":minimal"="read",${readRules}}`,
       "-c", "permissions.chat.network.enabled=false",
       "-c", 'approval_policy="never"',
-      "-c", strategy ? 'model_reasoning_effort="high"' : 'model_reasoning_effort="low"',
+      "-c", `model_reasoning_effort="${effort}"`,
       // "cached" searches without visiting pages, so a file can't send data to one.
       "-c", `web_search="${hasAttachedFiles ? "cached" : "live"}"`,
       "-o", path.join(workDir, resultFile),
@@ -635,7 +747,7 @@ async function callCodexCli(
   };
 
   try {
-    const { stdout } = await runCliProcess("codex", args, hasAttachedFiles || strategy ? 240_000 : 120_000, resultFile,
+    const { stdout } = await runCliProcess("codex", args, hasAttachedFiles || effort !== "low" ? 240_000 : 120_000, resultFile,
       () => (documents ? `${combined}\n\n${documents}` : combined));
     return {
       text: stdout.trim(),
@@ -645,6 +757,7 @@ async function callCodexCli(
       tokensOut: 0,
       cachedTokens: 0,
       costUsd: 0,
+      effort,
     };
   } catch (err) {
     const e = err as { code?: string; message?: string };

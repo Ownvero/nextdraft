@@ -5,6 +5,9 @@ import type { ContentCard } from "@/lib/types";
 
 export async function POST(req: NextRequest) {
   const body = (await req.json()) as Partial<ContentCard>;
+  const text = typeof body.strategyBrief?.text === "string" ? body.strategyBrief.text.trim().slice(0, 6000) : "";
+  const sourceMessageId = readDb().messages.find((m) => m.id === body.strategyBrief?.sourceMessageId)?.id;
+  const brief = text ? { text, ...(sourceMessageId ? { sourceMessageId } : {}), createdAt: new Date().toISOString() } : undefined;
   const card = addCard({
     title: body.title?.trim() || "Untitled Video Idea",
     hook: body.hook || "",
@@ -15,6 +18,7 @@ export async function POST(req: NextRequest) {
     footagePath: body.footagePath || "",
     editNotes: body.editNotes || "",
     scheduledFor: body.scheduledFor,
+    ...(brief ? { strategyBrief: brief } : {}),
   });
   return NextResponse.json({ card });
 }
@@ -55,6 +59,7 @@ export async function DELETE(req: NextRequest) {
   const db = readDb();
   const existed = db.cards.some((c) => c.id === id);
   db.cards = db.cards.filter((c) => c.id !== id);
+  db.summaries = db.summaries?.filter((s) => s.threadId !== id);
   writeDb(db);
   if (existed) deleteProjectAttachments(id);
   return NextResponse.json({ ok: true });

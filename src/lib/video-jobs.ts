@@ -7,6 +7,8 @@ import { addCard, makeId, readBrainFiles, readDb, writeDb } from "./store";
 import { MEDIA_ROOT } from "./video-engine";
 import { verifyRenderedVideo } from "./render-integrity";
 import { defaultExportResolution, exportCanvasOptions, requestedExportResolution, type ExportResolution } from "./export-resolution";
+import { fitText } from "./context-budget";
+import { selectMemories } from "./creator-memory";
 import { createSecretScrubber, scrubSecretsFromText } from "./redact";
 import type { ChatMessage, RoleModelConfig, VideoJob } from "./types";
 
@@ -181,16 +183,44 @@ function buildBrandStyleSnippet(): string {
   const visual = files.find((f) => f.name === "visual-style");
   let out = "";
   if (voice) {
-    out += `\n# CREATOR BRAND VOICE (voice.md)\n${voice.content.slice(0, 1200)}\n`;
+    out += `\n# CREATOR BRAND VOICE (voice.md)\n${fitText(voice.content, 700).text}\n`;
   }
   if (visual) {
-    out += `\n# CREATOR VISUAL TASTE & ANTI-SLOP RULES (visual-style.md)\n${visual.content.slice(0, 2000)}\n`;
+    out += `\n# CREATOR VISUAL TASTE & ANTI-SLOP RULES (visual-style.md)\n${fitText(visual.content, 1000).text}\n`;
   }
   return out;
 }
 
+/** What the project already settled, so Cutter doesn't have to guess and a revision doesn't undo the last one. */
+function buildProjectSnippet(job: VideoJob): string {
+  const db = readDb();
+  const card = db.cards.find((c) => c.id === job.cardId);
+  const notes = selectMemories(db.memories ?? [], { threadId: job.cardId, role: "editor", query: job.prompt, budget: 1500 });
+  const script = card?.script ? fitText(card.script, 3000, `${job.prompt} ${job.revisionBrief ?? ""}`).text : "";
+  return [
+    notes.context,
+    card?.strategyBrief ? `\n# WHAT THIS VIDEO IS FOR\n${fitText(card.strategyBrief.text, 800).text}` : "",
+    script ? `\n# CONFIRMED SCRIPT (for meaning and order; the footage may differ)\n${script}` : "",
+  ].filter(Boolean).join("\n");
+}
+
+/** The original request, then every change in order. The last one wins where they disagree. */
+function buildRevisionPrompt(original: string, revisions: NonNullable<VideoJob["revisions"]>): string {
+  if (!revisions.length) return original;
+  const latest = revisions.at(-1)!;
+  const earlier = revisions.slice(0, -1);
+  return [
+    original,
+    earlier.length
+      ? `Earlier change requests, in order. The new cut must still honour them unless the latest request says otherwise:\n${earlier.map((r) => `- v${r.version}: ${fitText(r.request, 600).text}`).join("\n")}`
+      : "",
+    `Revision request:\n${latest.request}`,
+  ].filter(Boolean).join("\n\n");
+}
+
 function buildAutonomousEditorPrompt(params: {
   prompt: string;
+  projectContext?: string;
   footagePaths: string[];
   referenceLocalPath?: string;
   outputFilePath: string;
@@ -223,6 +253,7 @@ function buildAutonomousEditorPrompt(params: {
     `You are an Autonomous Video Editor & Motion Graphics Director running directly on the creator's machine.`,
     `Working directory for this project: ${params.workDir}`,
     buildBrandStyleSnippet(),
+    params.projectContext ?? "",
     params.previousOutput && params.previousWorkDir
       ? `# PREVIOUS VERIFIED CUT (READ-ONLY)\nVideo: ${params.previousOutput}\nProject files: ${params.previousWorkDir}\nUse the previous cut and project files for continuity. Recreate or copy only the working assets you need into this attempt's directory before changing them, and use the new paths in the new edit manifest.`
       : "",
@@ -762,7 +793,9 @@ export async function retryAutonomousVideoJob(jobId: string, expectedCardId?: st
     }) };
   }
   return startAutonomousVideoJob({
-    prompt: existing.revisionBrief
+    prompt: existing.revisions?.length
+      ? buildRevisionPrompt(existing.prompt, existing.revisions)
+      : existing.revisionBrief
       ? `${existing.prompt}\n\nLatest revision request:\n${existing.revisionBrief}`
       : existing.prompt,
     footagePaths: existing.footagePaths,
@@ -803,10 +836,20 @@ export function reviseAutonomousVideoJob(
     Number(priorName?.match(/^final_v(\d+)\.mp4$/)?.[1]) ||
     (existing.status === "completed" ? existing.version : undefined);
 
+  // Older jobs only kept their last request, and a retry repeats the one it is retrying.
+  const known = existing.revisions ??
+    (existing.revisionBrief ? [{ version: existing.version, request: existing.revisionBrief, at: existing.updatedAt }] : []);
+  const retried = existing.status !== "completed" && known.at(-1)?.request === revisionPrompt;
+  const revisions = [
+    ...(retried ? known.slice(0, -1) : known),
+    { version: nextVersion, request: revisionPrompt, at: new Date().toISOString() },
+  ];
+
   const updated = updateJob(jobId, (j) => ({
     ...j,
     status: "running",
     version: nextVersion,
+    revisions,
     outputVersion: j.outputVideoPath ? j.outputVersion ?? priorVersion : undefined,
     revisionBrief: revisionPrompt,
     exportResolution: extra?.exportResolution ?? requestedExportResolution(revisionPrompt) ??
@@ -862,7 +905,7 @@ export function reviseAutonomousVideoJob(
     job: updated,
     workDir,
     worker,
-    prompt: `${existing.prompt}\n\nRevision request:\n${revisionPrompt}`,
+    prompt: buildRevisionPrompt(existing.prompt, revisions),
     downloadUrl: extra?.referencePath ? undefined : extra?.referenceUrl,
     previousWorkDir: existing.outputVideoPath ? existing.workDir : undefined,
     previousOutput: existing.outputVideoPath,
@@ -916,6 +959,7 @@ function launchVideoAttempt(params: {
       workDir,
       promptText: buildAutonomousEditorPrompt({
         prompt: params.prompt,
+        projectContext: buildProjectSnippet(job),
         footagePaths: job.footagePaths,
         referenceLocalPath: referencePath,
         outputFilePath,

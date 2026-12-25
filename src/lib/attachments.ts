@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import {
@@ -73,6 +74,25 @@ async function readDocument(file: string): Promise<string> {
   } catch (err) {
     const { stderr, code } = err as { stderr?: string; code?: unknown };
     throw new AttachmentError(code === 1 && stderr ? stderr : "This document is too large or complex to read.", 422);
+  }
+}
+
+/** Read a document's text without keeping the file. */
+export async function documentText(rawName: string, bytes: Buffer): Promise<{ name: string; text: string }> {
+  const name = cleanName(rawName);
+  const typeError = attachmentTypeError(name);
+  const ext = path.extname(name).toLowerCase();
+  if (typeError || IMAGE_EXTS.includes(ext)) throw new AttachmentError(typeError || `"${name}" is an image. Choose a text, Word or PDF file.`);
+  if (bytes.length === 0) throw new AttachmentError(`"${name}" is empty.`);
+  if (bytes.length > MAX_ATTACHMENT_BYTES) throw new AttachmentError(`"${name}" is larger than 25 MB.`, 413);
+  if (!looksLike(ext, bytes)) throw new AttachmentError(`"${name}" isn't a real ${ext.slice(1).toUpperCase()} file.`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "nextdraft-import-"));
+  try {
+    const file = path.join(dir, `document${ext}`);
+    fs.writeFileSync(file, bytes, { mode: 0o600 });
+    return { name, text: await readDocument(file) };
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 }
 

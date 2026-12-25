@@ -7,12 +7,12 @@ import { isInside, resolveSafeFile, type MediaKind } from "./safe-paths";
 import type { SpeechSegment, VideoMeta } from "./types";
 import { EXPORTS_DIR, MEDIA_ROOT, RENDERS_DIR, ensureMediaDirs, probeVideo } from "./video-engine";
 import { childEnv, execTool } from "./platform";
-
-
+import { briefMarkdown, briefMarkers, type EditingBrief } from "./editing-brief";
 
 const EXEC_ENV = childEnv({}, { inherit: true });
 
-export type ProjectExportFormat = "premiere" | "davinci" | "bangon";
+/** "bangon" is the first Swift app's project folder. "filmcraft" is for the FilmCraft-based app, which imports timelines. */
+export type ProjectExportFormat = "premiere" | "davinci" | "bangon" | "filmcraft";
 
 export interface ExportClipInfo {
   filePath: string;
@@ -124,9 +124,11 @@ interface FrameRateSpec {
   nominalFps: number;
 }
 
-function resolveFrameRateSpec(fpsRaw: number): FrameRateSpec {
+export function resolveFrameRateSpec(fpsRaw: number): FrameRateSpec {
   const fps = Number.isFinite(fpsRaw) && fpsRaw > 0 ? fpsRaw : 30;
-  if (Math.abs(fps - 23.976) < 0.08) {
+  // 30 is not 29.97. Treating them alike moves every cut, by 3.6 seconds an hour.
+  const isNtsc = (rate: number) => Math.abs(fps - rate) < 0.08 && Math.abs(fps - rate) < Math.abs(fps - Math.ceil(rate));
+  if (isNtsc(24000 / 1001)) {
     return {
       fpsNum: 24000,
       fpsDen: 1001,
@@ -137,7 +139,7 @@ function resolveFrameRateSpec(fpsRaw: number): FrameRateSpec {
       nominalFps: 24000 / 1001,
     };
   }
-  if (Math.abs(fps - 29.97) < 0.08) {
+  if (isNtsc(30000 / 1001)) {
     return {
       fpsNum: 30000,
       fpsDen: 1001,
@@ -148,7 +150,7 @@ function resolveFrameRateSpec(fpsRaw: number): FrameRateSpec {
       nominalFps: 30000 / 1001,
     };
   }
-  if (Math.abs(fps - 59.94) < 0.12) {
+  if (isNtsc(60000 / 1001)) {
     return {
       fpsNum: 60000,
       fpsDen: 1001,
@@ -192,6 +194,19 @@ export function findBangOnProAppPath(): string | null {
     if (fs.existsSync(p)) return p;
   }
   return null;
+}
+
+/**
+ * Which Bang On Pro is this? The FilmCraft-based app says it opens .fcproj files.
+ * The name survives in text and binary property lists alike, so no parser is needed.
+ */
+export function bangOnProKind(appPath: string | null): "filmcraft" | "legacy" | null {
+  if (!appPath) return null;
+  try {
+    return fs.readFileSync(path.join(appPath, "Contents", "Info.plist"), "latin1").includes("fcproj") ? "filmcraft" : "legacy";
+  } catch {
+    return "legacy";
+  }
 }
 
 export function isBangOnProInstalled(): boolean {
@@ -1223,7 +1238,7 @@ export async function deriveSmartProjectTitle(params: {
   };
 }
 
-function expandMediaPaths(rawPaths: string[], excludeResolved: Set<string>): string[] {
+export function expandMediaPaths(rawPaths: string[], excludeResolved: Set<string>): string[] {
   const seen = new Set<string>(excludeResolved);
   const results: string[] = [];
 
@@ -1264,6 +1279,24 @@ function expandMediaPaths(rawPaths: string[], excludeResolved: Set<string>): str
   return results;
 }
 
+/** Without this, music that Cutter mixed under the voice arrives at full volume. */
+function musicLevels(mu: MusicLayer, frames: number, fps: number): string {
+  const level = Math.min(3.98, 10 ** (mu.gainDb / 20));
+  const fadeIn = Math.min(Math.round(mu.fadeIn * fps), Math.floor(frames / 2));
+  const fadeOut = Math.min(Math.round(mu.fadeOut * fps), Math.floor(frames / 2));
+  const at = new Map<number, number>([[0, fadeIn > 0 ? 0 : level]]);
+  if (fadeIn > 0) at.set(fadeIn, level);
+  if (fadeOut > 0) {
+    if (!at.has(frames - fadeOut)) at.set(frames - fadeOut, level);
+    at.set(frames, 0);
+  }
+  return `<filter><effect><name>Audio Levels</name><effectid>audiolevels</effectid><effectcategory>audiolevels</effectcategory><effecttype>audiolevels</effecttype><mediatype>audio</mediatype><parameter><parameterid>level</parameterid><name>Level</name><valuemin>0</valuemin><valuemax>3.98109</valuemax><value>${level.toFixed(5)}</value>${
+    at.size > 1
+      ? [...at].map(([when, value]) => `<keyframe><when>${when}</when><value>${value.toFixed(5)}</value></keyframe>`).join("")
+      : ""
+  }</parameter></effect></filter>`;
+}
+
 function buildPremiereXml(params: {
   title: string;
   primary: ExportClipInfo;
@@ -1271,8 +1304,9 @@ function buildPremiereXml(params: {
   segments: SpeechSegment[];
   overlays: OverlayLayer[];
   music: MusicLayer[];
+  markers?: { atSec: number; name: string; comment: string }[];
 }): string {
-  const { title, primary, extraClips, segments, overlays, music } = params;
+  const { title, primary, extraClips, segments, overlays, music, markers = [] } = params;
   const spec = resolveFrameRateSpec(primary.meta.fps);
   const ntscTag = spec.ntsc ? "TRUE" : "FALSE";
   const totalSourceFrames = Math.max(
@@ -1446,6 +1480,7 @@ function buildPremiereXml(params: {
                   </media>
                 </file>
                 <sourcetrack><mediatype>audio</mediatype><trackindex>1</trackindex></sourcetrack>
+                ${musicLevels(mu, durF, spec.nominalFps)}
               </clipitem>`;
               })
               .join("")}
@@ -1590,7 +1625,11 @@ function buildPremiereXml(params: {
           </audio>`
               : ""
           }
-        </media>
+        </media>${markers
+          .map((m) => `
+        <marker><name>${escapeXml(m.name)}</name><comment>${escapeXml(m.comment)}</comment><in>${Math.min(
+          Math.max(0, timelineCursor - 1), Math.round(m.atSec * spec.nominalFps))}</in><out>-1</out></marker>`)
+          .join("")}
       </sequence>${binSection}
     </children>
   </project>
@@ -2027,18 +2066,24 @@ function buildBangOnEditorProject(params: {
   };
 }
 
-export async function exportVideoProject(params: {
-  format: ProjectExportFormat;
-  title: string;
+export interface ResolvedTimeline {
+  renderedVideo: string;
+  renderedMeta: VideoMeta;
+  primary: ExportClipInfo;
+  /** Empty when Cutter left no record of its cuts, so the rendered video stands in for them. */
+  segments: SpeechSegment[];
+  overlays: OverlayLayer[];
+  music: MusicLayer[];
+  words: TimedWord[];
+}
+
+/** Work out the editable layers behind a cut: the source, what was kept, graphics and music. */
+export async function resolveTimeline(params: {
   primaryVideoPath: string;
   extraFootagePaths?: string[];
   segments?: SpeechSegment[];
-  existingTranscript?: string;
-  srtPath?: string;
   workDir?: string;
-  script?: string;
-  summary?: string;
-}): Promise<ProjectExportResult> {
+}): Promise<ResolvedTimeline> {
   ensureMediaDirs();
 
   const resolvedFallbackVideo = resolveSafeFile(params.primaryVideoPath, ["video"]);
@@ -2075,6 +2120,46 @@ export async function exportVideoProject(params: {
       : useEditableRaw
       ? discovered.segments
       : [];
+
+  return {
+    renderedVideo: resolvedFallbackVideo,
+    renderedMeta: fallbackMeta,
+    primary,
+    segments,
+    overlays: discovered.overlays,
+    music: discovered.music,
+    words: discovered.words,
+  };
+}
+
+function writeBrief(projectDir: string, brief: EditingBrief) {
+  fs.writeFileSync(path.join(projectDir, "editing-brief.json"), JSON.stringify(brief, null, 2) + "\n", "utf-8");
+  fs.writeFileSync(path.join(projectDir, "editing-brief.md"), briefMarkdown(brief), "utf-8");
+}
+
+export async function exportVideoProject(params: {
+  format: ProjectExportFormat;
+  title: string;
+  primaryVideoPath: string;
+  extraFootagePaths?: string[];
+  segments?: SpeechSegment[];
+  existingTranscript?: string;
+  srtPath?: string;
+  workDir?: string;
+  script?: string;
+  summary?: string;
+  /** The approved brief to send along. Required for "filmcraft", added beside project.json for "bangon". */
+  brief?: EditingBrief;
+}): Promise<ProjectExportResult> {
+  const discovered = await resolveTimeline(params);
+  const {
+    primary,
+    segments,
+    renderedVideo: resolvedFallbackVideo,
+    renderedMeta: fallbackMeta,
+  } = discovered;
+  const effectivePrimaryPath = primary.filePath;
+  const effectivePrimaryMeta = primary.meta;
 
   const smart = await deriveSmartProjectTitle({
     primaryVideoPath: resolvedFallbackVideo,
@@ -2180,6 +2265,39 @@ export async function exportVideoProject(params: {
     };
   }
 
+  if (params.format === "filmcraft") {
+    const { brief } = params;
+    if (!brief) throw new Error("Review and approve the editing brief first.");
+    // The finished cut goes in the bin, so the editor can check the timeline against it.
+    if (resolvedFallbackVideo !== effectivePrimaryPath && !extraClips.some((c) => c.filePath === resolvedFallbackVideo)) {
+      extraClips.unshift({ filePath: resolvedFallbackVideo, name: `Finished cut v${brief.cut.version}`, meta: fallbackMeta });
+    }
+    const projectDir = fs.mkdtempSync(path.join(EXPORTS_DIR, `${slug}-handoff-`));
+    const outPath = path.join(projectDir, `${slug}.xml`);
+    fs.writeFileSync(outPath, buildPremiereXml({
+      title: projectTitle, primary, extraClips, segments,
+      overlays: discovered.overlays, music: discovered.music, markers: briefMarkers(brief),
+    }), "utf-8");
+    writeBrief(projectDir, brief);
+    return {
+      format: params.format,
+      projectTitle,
+      filePath: outPath,
+      projectDir,
+      filename: path.basename(outPath),
+      downloadUrl: `/api/media/stream?path=${encodeURIComponent(outPath)}&download=1&filename=${encodeURIComponent(path.basename(outPath))}`,
+      clipCount: 1 + extraClips.length,
+      cutCount,
+      hasOverlayTrack: discovered.overlays.length > 0,
+      hasMusicTrack: discovered.music.length > 0,
+      width: effectivePrimaryMeta.width,
+      height: effectivePrimaryMeta.height,
+      fps: effectivePrimaryMeta.fps,
+      durationSec: effectivePrimaryMeta.duration,
+      transcriptUsed: smart.transcript,
+    };
+  }
+
   // Native Bang On Pro project folder containing project.json + cache/<assetId>/analysis.json
   const audioEnvelope = effectivePrimaryMeta.hasAudio
     ? await computeAudioEnvelopeDb({
@@ -2203,6 +2321,9 @@ export async function exportVideoProject(params: {
   const projectDir = fs.mkdtempSync(path.join(EXPORTS_DIR, `${slug}-bangon-pro-`));
   const outPath = path.join(projectDir, "project.json");
   fs.writeFileSync(outPath, JSON.stringify(built.project, null, 2) + "\n", "utf-8");
+
+  // Beside project.json, not in it: the app rewrites that file and keeps only the fields it knows.
+  if (params.brief) writeBrief(projectDir, params.brief);
 
   if (built.analysisJson) {
     const cacheDir = path.join(projectDir, "cache", built.primaryAssetId);

@@ -1,6 +1,7 @@
 import type { ChatFile } from "./attachment-types";
 
 import type { ExportResolution } from "./export-resolution";
+import type { EditingBrief } from "./editing-brief";
 
 export type Platform = "youtube" | "instagram" | "tiktok" | "twitter";
 
@@ -102,6 +103,8 @@ export interface ContentCard {
   commentReplies?: string;
   dmTemplate?: string;
   scheduledFor?: string;
+  /** What was agreed in the general conversation this project came from. */
+  strategyBrief?: { text: string; sourceMessageId?: string; createdAt: string };
   createdAt: string;
   updatedAt: string;
 }
@@ -130,6 +133,8 @@ export interface VideoJob {
   title: string;
   prompt: string;
   revisionBrief?: string;
+  /** Every change asked for since the first cut, oldest first. */
+  revisions?: { version: number; request: string; at: string }[];
   footagePaths: string[];
   referencePath?: string;
   referenceUrl?: string;
@@ -167,7 +172,27 @@ export interface ChatMessage {
     referenceUrl?: string;
     files?: ChatFile[];
   };
+  /** What the model was given for this reply. Counts and settings only, never content. */
+  context?: TurnDiagnostics;
   createdAt: string;
+}
+
+export interface TurnDiagnostics {
+  provider: ProviderId;
+  /** The model chosen in settings, and the one that answered when the provider reports it. */
+  model: string;
+  answeredBy?: string;
+  effort?: string;
+  window: number;
+  budget: number;
+  /** Estimated tokens per part of the prompt. */
+  sections: Record<string, number>;
+  history: { total: number; verbatim: number; recalled: number; omitted: number };
+  memories: { used: string[]; otherScopes: number; noRoom: number };
+  summaryPoints: number;
+  excerpted: string[];
+  stoppedEarly?: boolean;
+  ms: number;
 }
 
 export interface CostLog {
@@ -284,16 +309,55 @@ export interface SettingsConfig {
   plugins: ChannelPluginsConfig;
 }
 
+export type MemoryKind =
+  | "identity"
+  | "goal"
+  | "voice"
+  | "preference"
+  | "decision"
+  | "thumbnail"
+  | "feedback"
+  | "lesson"
+  | "fact";
+
+export type MemoryScope = "global" | "project" | "agent";
+
 export interface CreatorMemory {
   id: string;
   text: string;
+  /** The chat message this came from. */
   sourceId?: string;
+  updatedAt: string;
+  createdAt?: string;
+  kind?: MemoryKind;
+  /** Notes saved before scopes existed have none and stay shared everywhere, as they were. */
+  scope?: MemoryScope;
+  /** The only project that may use a project note. */
+  cardId?: string;
+  /** The only agent that may use an agent note. */
+  agent?: AgentRole;
+  /** Where an imported note came from, in the user's words. */
+  importedFrom?: string;
+  /** Set when a newer note took this one's place. Kept for review, never sent. */
+  replacedBy?: string;
+}
+
+/** What a long conversation has settled, each point tied to the messages it came from. */
+export interface ThreadSummary {
+  threadId: string;
+  points: { text: string; sourceIds: string[] }[];
+  /** The last message covered. */
+  throughId: string;
+  /** False when the points are the creator's own sentences instead of a model's summary. */
+  written: boolean;
   updatedAt: string;
 }
 
 export interface DatabaseState {
   memories?: CreatorMemory[];
   dismissedSuggestions?: string[];
+  summaries?: ThreadSummary[];
+  editingBriefs?: EditingBrief[];
   cards: ContentCard[];
   leads: OutreachLead[];
   messages: ChatMessage[];

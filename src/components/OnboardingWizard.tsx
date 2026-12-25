@@ -160,11 +160,11 @@ export default function OnboardingWizard({
       }
       if (apiKeys.anthropic.trim()) {
         return {
-          chief: { provider: "anthropic", model: "claude-sonnet-4-20250514" },
-          researcher: { provider: "anthropic", model: "claude-3-5-haiku-latest" },
-          scriptwriter: { provider: "anthropic", model: "claude-sonnet-4-20250514" },
-          outreach: { provider: "anthropic", model: "claude-sonnet-4-20250514" },
-          editor: { provider: "anthropic", model: "claude-sonnet-4-20250514" },
+          chief: { provider: "anthropic", model: "claude-sonnet-5-6" },
+          researcher: { provider: "anthropic", model: "claude-haiku-5-5" },
+          scriptwriter: { provider: "anthropic", model: "claude-sonnet-5-6" },
+          outreach: { provider: "anthropic", model: "claude-sonnet-5-6" },
+          editor: { provider: "anthropic", model: "claude-sonnet-5-6" },
         };
       }
       if (apiKeys.openai.trim()) {

@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { ExternalLink, FileCode2, RefreshCw } from "lucide-react";
+import { ClipboardCheck, ExternalLink, FileCode2, RefreshCw } from "lucide-react";
+
+import BriefDialog from "./BriefDialog";
 
 type ExportFormat = "premiere" | "davinci" | "bangon";
 
@@ -29,16 +31,17 @@ export default function ProjectExportBar({
   onToast,
 }: ProjectExportBarProps) {
   const [exporting, setExporting] = useState<string | null>(null);
-  const [bangOnInstalled, setBangOnInstalled] = useState(false);
+  const [bangOnKind, setBangOnKind] = useState<"filmcraft" | "legacy" | null>(null);
+  const [reviewing, setReviewing] = useState(false);
+  // The first Bang On Pro opens project folders. The FilmCraft-based one imports the timeline instead.
+  const bangOnInstalled = bangOnKind === "legacy";
 
   useEffect(() => {
     let active = true;
     fetch("/api/video/export-project")
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (active && data?.bangOnInstalled) {
-          setBangOnInstalled(true);
-        }
+        if (active) setBangOnKind(data?.bangOnKind ?? null);
       })
       .catch(() => {});
     return () => {
@@ -109,9 +112,44 @@ export default function ProjectExportBar({
     }
   };
 
+  const handOff = async (briefId: string) => {
+    const legacy = bangOnKind === "legacy";
+    const res = await fetch("/api/video/export-project", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ format: legacy ? "bangon" : "filmcraft", cardId, jobId, title, briefId, openInApp: bangOnKind !== null }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Could not export the handoff.");
+    if (!data.openedInApp) {
+      await fetch("/api/video/pick-local", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reveal", path: data.filePath }),
+      }).catch(() => {});
+    }
+    onToast(legacy
+      ? "Handed off to Bang On Pro. The brief is in the project folder."
+      : `Saved ${data.filename} with the brief. In Bang On Pro, choose File > Import.`);
+  };
+  const handoffButton = jobId && (
+    <button
+      type="button"
+      onClick={() => setReviewing(true)}
+      className="inline-flex items-center justify-center gap-1 rounded-lg border border-[var(--color-border-emphasized)] bg-[var(--color-background-surface)] px-2.5 py-1.5 text-[11px] font-medium text-primary hover:bg-[var(--color-background-muted)]"
+    >
+      <ClipboardCheck className="h-3 w-3" /> Hand off to Bang On Pro with a brief
+    </button>
+  );
+  const dialog = reviewing && jobId && (
+    <BriefDialog jobId={jobId} cardId={cardId} close={() => setReviewing(false)} onApproved={handOff} />
+  );
+
   if (compact) {
     return (
       <div className="flex flex-wrap items-center gap-1.5">
+        {dialog}
+        {handoffButton}
         {FORMATS.map((f) => (
           <button
             key={f.id}
@@ -152,6 +190,7 @@ export default function ProjectExportBar({
 
   return (
     <div className="space-y-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-background-muted)] p-2.5">
+      {dialog}
       <div className="flex items-center justify-between px-0.5">
         <span className="text-[11px] font-medium uppercase tracking-wider text-secondary">
           Export Project File
@@ -195,6 +234,7 @@ export default function ProjectExportBar({
             : "Open directly in Bang On Pro"}
         </button>
       )}
+      {handoffButton}
     </div>
   );
 }
