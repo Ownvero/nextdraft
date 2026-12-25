@@ -58,7 +58,8 @@ describe.skipIf(!ffmpeg)("handing a cut to Bang On Pro", () => {
         revisions: [{ version: 2, request: "Remove the pause at 0:01 & tighten <this>", at }, { version: 3, request: "Lower the music", at }],
       } as never];
       db.memories = [
-        { id: "white", text: "White captions, sentence case", scope: "global", kind: "preference", updatedAt: at },
+        { id: "white", text: "From now on, white captions in sentence case", scope: "global", kind: "preference", updatedAt: at },
+        { id: "stale", text: "Captions should be big and yellow", scope: "global", kind: "preference", updatedAt: "2026-09-01T10:00:00.000Z" },
         { id: "old", text: "Yellow captions", replacedBy: "white", updatedAt: at },
         { id: "fee", text: "The £900 sponsor wants the logo in the intro", scope: "project", cardId, updatedAt: at },
         { id: "other", text: "Captions for the other client", scope: "project", cardId: "elsewhere", updatedAt: at },
@@ -79,8 +80,8 @@ describe.skipIf(!ffmpeg)("handing a cut to Bang On Pro", () => {
   it("shows what would be sent, scoped to this project, and exports nothing until it is approved", async () => {
     const { status, body } = await call(brief, { action: "draft", jobId: "job-1", cardId });
     expect(status).toBe(200);
-    expect(body.content.preferences.map((p: { id: string }) => p.id).sort()).toEqual(["fee", "white"]);
-    expect(body.untick).toEqual(["fee"]);
+    expect(body.content.preferences.map((p: { id: string }) => p.id).sort()).toEqual(["fee", "stale", "white"]);
+    expect(body.untick.sort()).toEqual(["fee", "stale"]);
     expect(body.content.decisions.map((d: { id: string }) => d.id)).toEqual(["said"]);
     expect(body.content.revisions.map((r: { version: number }) => r.version)).toEqual([1, 2, 3]);
     const { timeline, limits } = body.content;
@@ -107,8 +108,8 @@ describe.skipIf(!ffmpeg)("handing a cut to Bang On Pro", () => {
     const dir = path.dirname(body.filePath);
     expect(JSON.parse(fs.readFileSync(path.join(dir, "editing-brief.json"), "utf8"))).toEqual(approved);
     const all = fs.readdirSync(dir).map((f) => fs.readFileSync(path.join(dir, f), "utf8")).join("\n");
-    expect(all).not.toMatch(/£900|other client|Leeds|Yellow/);
-    expect(fs.readFileSync(path.join(dir, "editing-brief.md"), "utf8")).toContain("White captions");
+    expect(all).not.toMatch(/£900|other client|Leeds|yellow/i);
+    expect(fs.readFileSync(path.join(dir, "editing-brief.md"), "utf8")).toContain("white captions");
 
     // The first Bang On Pro still gets its own project, with the brief beside it.
     const legacy = await call(exporter, { format: "bangon", jobId: "job-1", cardId, briefId: approved.id });

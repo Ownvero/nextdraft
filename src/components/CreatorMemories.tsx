@@ -382,7 +382,8 @@ export function MemoryPanel({
   // "all", "global", "agent" or a project id. Notes from deleted projects stay reachable.
   const projectIds = [...new Set(notes.flatMap((n) => (n.scope === "project" && n.cardId ? [n.cardId] : [])))];
   const inScope = notes.filter((n) =>
-    scope === "all" || (scope === "global" || scope === "agent" ? (n.scope ?? "global") === scope : n.scope === "project" && n.cardId === scope));
+    scope === "all" || (scope === "global" || scope === "agent" ? (n.scope ?? "global") === scope : n.scope === "project" && n.cardId === scope))
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const shown = inScope.filter((n) => kind === "all" || (n.kind ?? guessKind(n.text)) === kind);
   const current = shown.filter((n) => !n.replacedBy);
   const replaced = shown.filter((n) => n.replacedBy);

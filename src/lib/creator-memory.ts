@@ -21,8 +21,9 @@ export const MEMORY_KINDS: Record<MemoryKind, string> = {
 
 const SECRETISH = /https?:|password|passcode|secret|credential|token|api key|@/i;
 /** Fees, embargoes and the like belong to one client. */
-const PRIVATE = /\b(?:nda|embargo\w*|confidential|under wraps|flat fee|rate card|contract|retainer|invoice[ds]?|unannounced|off the record|don['’]t (?:tell|share|mention)|nobody (?:else )?(?:outside|can know))\b|[£$€]\s?\d/i;
-export const looksPrivate = (text: string) => PRIVATE.test(text);
+const PRIVATE = /\b(?:nda|embargo\w*|confidential|under wraps|flat fee|rate card|contract|retainer|invoice[ds]?|unannounced|off the record|don['’]t (?:tell|share|mention)|nobody (?:else )?(?:outside|can know))\b/i;
+const OWN_MONEY = /\bmy (?:goal|income|target|revenue|budget|day job|salary)\b/i;
+export const looksPrivate = (text: string) => PRIVATE.test(text) || (/[£$€]\s?\d/.test(text) && !OWN_MONEY.test(text));
 
 const KIND_SIGNALS: [MemoryKind, RegExp][] = [
   ["thumbnail", /\b(?:thumbnails?|ctr|click[- ]?through)\b/i],
@@ -74,13 +75,16 @@ export function memorySuggestions(messages: ChatMessage[], saved: CreatorMemory[
 const sameScope = (a: Partial<CreatorMemory>, b: Partial<CreatorMemory>) =>
   (a.scope ?? "global") === (b.scope ?? "global") && a.cardId === b.cardId && a.agent === b.agent;
 
+/** How a rule is phrased says nothing about what it covers. */
+const PHRASING = new Set(terms("from now on going forward i prefer always never avoid instead no longer should use used want changed my mind actually"));
+
 /** The saved note a new one most likely updates. Only a hint: the creator decides. */
 export function likelyReplaced(draft: Partial<CreatorMemory> & { text: string }, notes: CreatorMemory[]) {
-  const words = new Set(terms(draft.text));
+  const words = new Set(terms(draft.text).filter((w) => !PHRASING.has(w)));
   let best: { note: CreatorMemory; share: number } | undefined;
   for (const note of notes) {
     if (note.id === draft.id || note.replacedBy || !sameScope(note, draft)) continue;
-    const other = new Set(terms(note.text));
+    const other = new Set(terms(note.text).filter((w) => !PHRASING.has(w)));
     const shared = [...other].filter((w) => words.has(w)).length;
     const share = shared / Math.max(1, Math.min(other.size, words.size));
     const enough = CORRECTION.test(draft.text) ? shared >= 1 && share >= 0.15 : shared >= 2 && share >= 0.45;

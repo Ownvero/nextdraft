@@ -3,7 +3,7 @@ import path from "node:path";
 import { beforeAll, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { sandbox } from "../helpers";
-import { likelyReplaced, memoryDraft, NOTE_LIMIT } from "@/lib/creator-memory";
+import { likelyReplaced, looksPrivate, memoryDraft, NOTE_LIMIT } from "@/lib/creator-memory";
 import { EXPORT_FORMAT, IMPORT_LIMIT, readImport } from "@/lib/memory-import";
 
 let store: typeof import("@/lib/store");
@@ -86,4 +86,8 @@ it("limits private or one-off remarks to their project, and spots what a correct
   const note = { id: "1", text: "I prefer yellow captions", kind: "preference" as const, updatedAt: "2026-01-01" };
   expect(likelyReplaced({ text: "From now on I prefer white captions" }, [note])?.id).toBe("1");
   expect(likelyReplaced({ text: "I prefer filming in the evening" }, [note])).toBeUndefined();
+  const rule = { ...note, text: "From now on captions are small and white" };
+  expect(likelyReplaced({ text: "From now on I prefer cold opens" }, [rule])).toBeUndefined();
+  expect(looksPrivate("My goal is £2,000 a month by June")).toBe(false);
+  expect(looksPrivate("They pay £2,000 a video")).toBe(true);
 });

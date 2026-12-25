@@ -78,7 +78,7 @@ export default function BriefDialog({ jobId, cardId, close, onApproved }: {
     <dialog ref={ref} aria-labelledby="brief-heading" onCancel={close}
       className="m-auto max-h-[88vh] w-[min(94vw,42rem)] overflow-y-auto rounded-2xl border border-[var(--color-border)] bg-[var(--color-background-surface)] p-5 text-xs leading-relaxed text-primary shadow-xl backdrop:bg-black/40">
       <h2 id="brief-heading" className="text-sm font-semibold">Review the editing brief</h2>
-      <p className="mt-1 text-secondary">This is everything the other editor receives. Untick what it shouldn’t have. Anything that looks private starts unticked.</p>
+      <p className="mt-1 text-secondary">This is everything the other editor receives. Untick what it shouldn’t have. Notes that look private or out of date start unticked.</p>
       {!c && !error && <p className="mt-4 text-secondary">Reading the timeline…</p>}
       {c && (
         <>

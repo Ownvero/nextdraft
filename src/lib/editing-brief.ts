@@ -1,5 +1,5 @@
 import { settlesSomething } from "./conversation";
-import { looksPrivate } from "./creator-memory";
+import { likelyReplaced, looksPrivate } from "./creator-memory";
 import type { ContentCard, CreatorMemory, ChatMessage, VideoJob } from "./types";
 
 /** The name and version another editor checks before reading the file. Raise the version when a field changes meaning. */
@@ -106,8 +106,16 @@ export function briefRevisions(job: VideoJob): BriefContent["revisions"] {
 
 export const objectiveOf = (card: ContentCard | undefined) => card?.strategyBrief?.text || card?.hook || undefined;
 
-/** Money, embargoes and contracts start unticked: an editor rarely needs them, and the file can be passed on. */
-export const startsUnticked = (item: BriefItem) => looksPrivate(item.text);
+/**
+ * Money, embargoes and contracts start unticked: an editor rarely needs them, and the file can be passed on.
+ * So does a rule that a newer one seems to update, because an editor can't follow both.
+ */
+export function startsUnticked(item: BriefItem, all: BriefItem[]): boolean {
+  // Everything here is an editing rule, whatever kind of note it was saved as.
+  const note = (i: BriefItem) => ({ id: i.id, text: i.text, updatedAt: i.source.date, kind: "preference" as const });
+  return looksPrivate(item.text) ||
+    all.some((other) => other.source.date > item.source.date && Boolean(likelyReplaced(note(other), [note(item)])));
+}
 
 const clock = (sec: number) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, "0")}`;
 

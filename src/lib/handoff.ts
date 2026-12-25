@@ -149,7 +149,7 @@ export async function draftBrief(jobId: unknown, cardId?: unknown) {
     typeof value === "string" && ["title", "objective", "summary", "text", "request", "label"].includes(key) ? scrub(value) : value);
   return {
     content,
-    untick: [...content.preferences, ...content.decisions].filter(startsUnticked).map((i) => i.id),
+    untick: [...content.preferences, ...content.decisions].filter((i, _, all) => startsUnticked(i, all)).map((i) => i.id),
     draftHash: hash(content),
     cutFingerprint: hash({ job: job.id, output: job.outputVideoPath, version: job.outputVersion ?? job.version, timeline: cut.timeline, media: cut.media }),
   };

@@ -272,6 +272,9 @@ export default function CreatorDashboard() {
   // Brain & Settings
   const [activeBrain, setActiveBrain] = useState("visual-style.md");
   const [activeBrainFolder, setActiveBrainFolder] = useState<"brain" | "skills" | "personas">("brain");
+  const brainSelectionRef = useRef({ folder: activeBrainFolder, filename: activeBrain });
+  brainSelectionRef.current = { folder: activeBrainFolder, filename: activeBrain };
+  const brainLoadedRef = useRef(false);
   const [brainDraft, setBrainDraft] = useState("");
   const [savingBrain, setSavingBrain] = useState(false);
   const [settingsDraft, setSettingsDraft] = useState<SettingsConfig | null>(null);
@@ -351,15 +354,18 @@ export default function CreatorDashboard() {
       if (prev && json.cards.some((c) => c.id === prev)) return prev;
       return json.cards[0]?.id || "";
     });
-    const sourceList =
-      activeBrainFolder === "skills" ? json.skillFiles || [] : json.brainFiles;
-    const currentFile =
-      sourceList.find((f) => f.filename === activeBrain) || sourceList[0];
-    if (currentFile && !savingBrain) {
-      setBrainDraft((prev) =>
-        options?.syncDrafts || !prev ? currentFile.content : prev
-      );
-      setActiveBrain((prev) => prev || currentFile.filename);
+    // Load the editor once. A later refresh must not touch it, or a save could
+    // write one file's text over another.
+    if (options?.syncDrafts || !brainLoadedRef.current) {
+      brainLoadedRef.current = true;
+      const { folder, filename } = brainSelectionRef.current;
+      const files =
+        (folder === "skills" ? json.skillFiles : folder === "personas" ? json.personaFiles : json.brainFiles) || [];
+      const file = files.find((f) => f.filename === filename) || files[0];
+      if (file) {
+        setActiveBrain(file.filename);
+        setBrainDraft(file.content);
+      }
     }
   };
 
@@ -1727,6 +1733,12 @@ export default function CreatorDashboard() {
                     {strategyMode && <span className="text-[11px] text-secondary">Discuss ideas without starting an edit.</span>}
                     <button type="button" className="ml-auto inline-flex items-center gap-1 text-[11px] text-secondary hover:text-primary" onClick={()=>setView("brain")}><Brain size={13}/> Memory · {data.memories?.filter((n) => !n.replacedBy).length ?? 0}</button>
                   </div>
+                  {activeCard.strategyBrief && (
+                    <details key={activeCard.id} open={projectMessages.length === 0} className="max-h-48 overflow-y-auto border-b border-[var(--color-border)] px-4 py-2 text-xs">
+                      <summary className="cursor-pointer font-medium text-primary">Brief from your Director chat</summary>
+                      <div className="mt-2 space-y-1 leading-relaxed text-secondary">{renderFormattedText(activeCard.strategyBrief.text)}</div>
+                    </details>
+                  )}
                   <div className="flex-1 space-y-4 overflow-y-auto p-4">
                     {projectMessages.length === 0 ? (
                       <div className="flex h-full flex-col items-center justify-center px-6 text-center">

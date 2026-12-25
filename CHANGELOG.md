@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+- Added **Director**, one ongoing conversation that belongs to no project and never starts production. Turn a reply into a project with **Start project**.
+- Notes can apply everywhere, to one project or to one agent. You can see where each came from, replace an old one, and import, export or reset them. Existing notes keep applying everywhere.
+- Agents now receive recent messages in full, the older messages that relate to your question, and a summary of long chats. **What this reply used** shows the model, effort and size of each part.
+- Fixed video changes being sent to Outreach, and discussion of an edit starting a render.
+- Cutter now receives the script, the notes that apply to it and every earlier change request.
+- Added **Hand off to Bang On Pro with a brief**: you approve what the other editor receives. The timeline imports into FilmCraft.
+- Fixed exports treating exact 24, 30 and 60 fps footage as 23.976, 29.97 and 59.94 fps, which moved cuts by up to 3.6 seconds an hour.
+- Premiere and FilmCraft exports now carry the music level and fades.
+- Replaced retired Claude API models. Saved settings that name one keep working and use its successor.
+- Clearing a chat without naming one no longer deletes every project's history.
+- Fixed the Brain & Skills editor showing one file under another file's name, so **Save File** could overwrite the wrong one.
+
 ## 1.1.0 (release candidate)
 
 - Added direct MP4 uploads to YouTube and X with account review, progress and per-project upload history. Each creator authorises their own accounts.

@@ -35,7 +35,7 @@
 
 | Agent | What it does |
 | --- | --- |
-| **Director** | Head orchestrator. Routes production work between agents. Strategy mode lets you explore ideas without triggering an edit. |
+| **Director** | Your thinking partner, in one ongoing conversation about your channel and business. Inside a project, it also routes production work to the right agent. |
 | **Scout** | Finds outlier videos and visually inspects references with `yt-dlp`, `ffmpeg` and `whisper-cli`. |
 | **Script** | Drafts hooks and talking-point scripts in your voice. Confirmed scripts save into project folders without overwriting older takes. |
 | **Cutter** | Autonomous video editor (Claude or ChatGPT via CLI, with HyperFrames, FFmpeg and Whisper) with rough-cut playback, a revision loop and 1-click export to Premiere Pro, DaVinci Resolve and Bang On Pro. |
@@ -46,7 +46,7 @@
 
 - **First-run setup guide** for your studio profile, AI engine, Brand Brain and social handles.
 - **Files in chat.** Attach images, PDFs, Word and text files for your agents to read (**+ File**, drag and drop, or paste). They are stored in `data/attachments/`, sent to the AI provider you chose, and deleted with the project. Images need a signed-in CLI (Claude, ChatGPT or Antigravity).
-- **Shared memory.** Choose **Remember** under a message or review suggestions in **Brain & Skills**. Only saved notes feed future chats in other projects. [Strategy and memory guide](docs/STRATEGY.md).
+- **Memory.** Save a preference, decision or lesson from any chat, for every project, one project or one agent. Import notes from another AI, export them, or forget them. [Strategy and memory guide](docs/STRATEGY.md).
 - **Viral Lab** for hook and angle research.
 - **Reviewable updates** from **Models → Software Updates** or `./update.sh` for Git installations.
 - **Runs on macOS (Apple silicon and Intel), Windows 10/11 and Linux.** A native `Nextdraft.app` on Mac; a Desktop and Start-menu shortcut on Windows; an applications-menu entry on Linux.
@@ -113,7 +113,7 @@ From any project's **Video** tab (or any Cutter edit in chat), export editable t
 
 - **Adobe Premiere Pro**: `.xml` (FCP7 XML v5)
 - **DaVinci Resolve**: `.fcpxml` (Final Cut Pro XML v1.10)
-- **Bang On Pro**: `project.json`, with **Open directly in Bang On Pro** on macOS when installed
+- **Bang On Pro**: `project.json`, with **Open directly in Bang On Pro** on macOS when installed. **Hand off to Bang On Pro with a brief** adds an editing brief you approve first, and a timeline the FilmCraft-based version can import
 
 ## Optional Local Tools
 
